@@ -82,7 +82,7 @@ async def load_clusters_from_yaml(file_path: str) -> None:
         # Try to open and read the file with proper error handling
         try:
             with open(file_path, 'r', encoding='utf-8') as file:
-                config = yaml.safe_load(file)
+                config = yaml.safe_load(file) or {}
         except PermissionError as e:
             raise PermissionError(f'Permission denied reading YAML file {file_path}: {str(e)}')
         except UnicodeDecodeError as e:

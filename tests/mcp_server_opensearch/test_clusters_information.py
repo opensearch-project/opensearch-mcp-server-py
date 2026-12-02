@@ -128,6 +128,18 @@ class TestLoadClustersFromYaml:
         assert len(cluster_registry) == 0
 
     @pytest.mark.asyncio
+    async def test_load_clusters_from_yaml_blank_file(self):
+        """Test loading from a YAML file with no content."""
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.yml', delete=False) as f:
+            f.write('')
+            f.flush()
+
+            await load_clusters_from_yaml(f.name)
+
+        os.unlink(f.name)
+        assert len(cluster_registry) == 0
+
+    @pytest.mark.asyncio
     async def test_load_clusters_from_yaml_valid_clusters(self):
         """Test loading valid clusters from YAML."""
         yaml_content = """
