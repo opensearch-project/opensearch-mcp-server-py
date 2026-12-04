@@ -42,11 +42,12 @@ class TestLogToolError:
         exc.status_code = 404
 
         with caplog.at_level(logging.ERROR):
-            log_tool_error('SearchIndexTool', exc, 'searching index')
+            result = log_tool_error('SearchIndexTool', exc, 'searching index')
 
         records = [r for r in caplog.records if hasattr(r, 'status_code')]
         assert len(records) == 1
         assert records[0].status_code == 404
+        assert result[0]['error'] == {'exception_type': 'Exception', 'status_code': 404}
 
     def test_extracts_root_cause_from_info(self, caplog):
         exc = Exception('search error')

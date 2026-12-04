@@ -25,11 +25,16 @@ logger = logging.getLogger(__name__)
 
 
 def _build_call_tool_result(result: list, is_error: bool) -> CallToolResult:
-    # Convert a tool's raw content list into a CallToolResult.
+    # Convert a tool's raw content list into a CallToolResult. A soft error from
+    # log_tool_error carries its exception type and status code under 'error'; return it
+    # as structured content so a client can classify the failure without parsing text.
 
     content: list[ContentBlock] = []
+    structured_content = None
     for item in result or []:
         if isinstance(item, dict):
+            if 'error' in item:
+                structured_content = {'error': item['error']}
             content.append(
                 TextContent(
                     type=item.get('type', 'text'),
@@ -39,7 +44,9 @@ def _build_call_tool_result(result: list, is_error: bool) -> CallToolResult:
         else:
             content.append(item)
 
-    return CallToolResult(content=content, is_error=is_error)
+    return CallToolResult(
+        content=content, structured_content=structured_content, is_error=is_error
+    )
 
 
 async def execute_tool(

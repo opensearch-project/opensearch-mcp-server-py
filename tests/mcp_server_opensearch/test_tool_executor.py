@@ -27,6 +27,15 @@ class TestBuildCallToolResult:
         result = _build_call_tool_result([{'type': 'text', 'text': 'boom'}], is_error=True)
         assert result.is_error is True
 
+    def test_soft_error_details_become_structured_content(self):
+        error = {'exception_type': 'RequestError', 'status_code': 400}
+        result = _build_call_tool_result(
+            [{'type': 'text', 'text': 'Error: bad query', 'is_error': True, 'error': error}],
+            is_error=True,
+        )
+        assert result.structured_content == {'error': error}
+        assert result.content[0].text == 'Error: bad query'
+
     def test_empty_list_produces_empty_content(self):
         result = _build_call_tool_result([], is_error=False)
         assert result.content == []

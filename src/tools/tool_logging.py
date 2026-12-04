@@ -36,7 +36,9 @@ def log_tool_error(
 
     Returns:
         list[dict]: MCP-format error response
-                    [{'type': 'text', 'text': 'Error ...'}].
+                    [{'type': 'text', 'text': 'Error ...', 'is_error': True, 'error': {...}}].
+                    ``error`` carries ``exception_type`` and, when known, ``status_code``;
+                    the executor returns it as the result's structured content.
     """
     error_text = f'Error {operation}: {exception}' if operation else f'Error: {exception}'
     exception_type = type(exception).__name__
@@ -73,8 +75,10 @@ def log_tool_error(
         'exception_type': exception_type,
         'status': 'error',
     }
+    error: dict[str, object] = {'exception_type': exception_type}
     if status_code is not None:
         log_extra['status_code'] = status_code
+        error['status_code'] = status_code
     if root_cause:
         log_extra['root_cause'] = root_cause
 
@@ -88,4 +92,4 @@ def log_tool_error(
         extra=log_extra,
     )
 
-    return [{'type': 'text', 'text': error_text, 'is_error': True}]
+    return [{'type': 'text', 'text': error_text, 'is_error': True, 'error': error}]
