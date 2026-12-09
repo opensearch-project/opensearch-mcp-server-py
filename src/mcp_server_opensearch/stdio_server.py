@@ -3,12 +3,14 @@
 
 import asyncio
 import logging
+import os
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolRequestParams, CallToolResult, ListToolsResult, TextContent, Tool
 from mcp_server_opensearch.clusters_information import load_clusters_from_yaml
 from mcp_server_opensearch.global_state import set_config_file_path, set_mode, set_profile
+from mcp_server_opensearch.oauth import validate_oauth_url
 from mcp_server_opensearch.oauth_login import (
     BrowserLogin,
     load_login_config,
@@ -29,6 +31,11 @@ async def serve(
     cli_tool_overrides: dict | None = None,
 ) -> None:
     """Start the MCP server in stdio mode."""
+    # Check the browser-login settings before anything else, as the streaming server does.
+    login_config = load_login_config()
+    if login_config and mode == 'single':
+        validate_oauth_url(os.getenv('OPENSEARCH_URL', '').strip(), 'OPENSEARCH_URL')
+
     # Set the global mode
     set_mode(mode)
 
@@ -58,7 +65,6 @@ async def serve(
 
     # OAuth browser login: installed after the startup version probe, so starting the
     # server never opens a browser; the first tool call does.
-    login_config = load_login_config()
     if login_config is not None:
         set_browser_login(BrowserLogin(login_config))
 

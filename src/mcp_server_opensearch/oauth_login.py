@@ -16,6 +16,7 @@ providers that require a confidential client, and is required for the exchange.
 """
 
 import base64
+import errno
 import hashlib
 import html
 import ipaddress
@@ -52,6 +53,14 @@ DEFAULT_TOKEN_FILE = '~/.opensearch-mcp/oauth-login.json'
 LOGIN_TIMEOUT = 300  # seconds a pending login waits for the browser
 EXPIRY_MARGIN = 30  # refresh this many seconds before the access token expires
 CALLBACK_READ_TIMEOUT = 5  # seconds the callback listener waits on one idle connection
+# Credentials the OAuth client never uses: initialize_client takes the login first.
+IGNORED_CREDENTIALS = (
+    'OPENSEARCH_USERNAME',
+    'OPENSEARCH_PASSWORD',
+    'AWS_IAM_ARN',
+    'AWS_PROFILE',
+    'AWS_ACCESS_KEY_ID',
+)
 
 
 @dataclass(frozen=True)
@@ -67,19 +76,33 @@ class LoginConfig:
     client_secret: str = field(default='', repr=False)
     exchange: TokenExchangeConfig | None = None
 
+    @property
+    def fingerprint(self) -> str:
+        """Identify the configuration the stored tokens belong to.
+
+        A token file shared by servers with other providers, clients or OpenSearch audiences
+        must never hand a token to the wrong one.
+        """
+        audience = self.exchange.audience if self.exchange else ''
+        key = json.dumps([self.token_url, self.client_id, audience])
+        return hashlib.sha256(key.encode()).hexdigest()
+
 
 def _validate_redirect_uri(uri: str) -> str:
     name = 'MCP_OAUTH_REDIRECT_URI'
     validate_oauth_url(uri, name)
     parsed = urlsplit(uri)
+    # A loopback IP literal, not localhost (RFC 8252 section 8.3): the name can be redirected,
+    # and the browser and this listener may resolve it to different address families.
     try:
-        loopback = (
-            parsed.hostname == 'localhost' or ipaddress.ip_address(parsed.hostname).is_loopback
-        )
+        loopback = ipaddress.ip_address(parsed.hostname).is_loopback
     except ValueError:
         loopback = False
     if parsed.scheme != 'http' or not loopback or parsed.port is None or not parsed.path:
-        raise ValueError(f'{name} must be an http URL on a loopback host with an explicit port')
+        raise ValueError(
+            f'{name} must be an http URL on a loopback IP address (such as 127.0.0.1) '
+            'with an explicit port'
+        )
     return uri
 
 
@@ -88,6 +111,13 @@ def load_login_config() -> LoginConfig | None:
     if not _is_truthy(os.getenv('MCP_OAUTH_ENABLED')):
         return None
     reject_incompatible_auth()
+    ignored = [name for name in IGNORED_CREDENTIALS if os.getenv(name, '').strip()]
+    if ignored:
+        logger.warning(
+            'MCP_OAUTH_ENABLED=true: OpenSearch calls use the browser login, so %s %s ignored',
+            ', '.join(ignored),
+            'is' if len(ignored) == 1 else 'are',
+        )
     exchange = (
         load_exchange_config() if os.getenv('MCP_OAUTH_OPENSEARCH_AUDIENCE', '').strip() else None
     )
@@ -124,6 +154,15 @@ def open_browser_detached(url: str) -> None:
         stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
+
+
+class _LoopbackServer(HTTPServer):
+    # SO_REUSEADDR on Windows lets a second socket bind a port that is already listening.
+    allow_reuse_address = os.name != 'nt'
+
+
+class _LoopbackServer6(_LoopbackServer):
+    address_family = socket.AF_INET6
 
 
 class LoginRequired(ValueError):
@@ -252,12 +291,22 @@ class BrowserLogin:
             )
         )
         redirect = urlsplit(self.config.redirect_uri)
+        server_class = (
+            _LoopbackServer6
+            if ipaddress.ip_address(redirect.hostname).version == 6
+            else _LoopbackServer
+        )
         deadline = time.monotonic() + 1  # a listener we just stopped may still hold the port
         while True:
             try:
-                server = HTTPServer((redirect.hostname, redirect.port), self._handler())
+                server = server_class((redirect.hostname, redirect.port), self._handler())
                 break
-            except OSError:
+            except OSError as e:
+                if e.errno not in (errno.EADDRINUSE, getattr(errno, 'WSAEADDRINUSE', None)):
+                    raise ValueError(
+                        f'The OAuth login callback cannot listen on {redirect.hostname} port '
+                        f'{redirect.port}: {e.strerror or e}'
+                    ) from None
                 if time.monotonic() >= deadline:
                     raise ValueError(
                         f'Port {redirect.port} on {redirect.hostname} is in use, so the OAuth '
@@ -376,10 +425,14 @@ class BrowserLogin:
             'access_token': payload['access_token'],
             'refresh_token': payload.get('refresh_token') or old_refresh,
             'expires_at': self._now() + expires_in,
+            'config': self.config.fingerprint,
         }
         path = self.config.token_file
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        # mkstemp creates the file with mode 0600: only this user can read the tokens.
+        if os.name != 'nt':
+            path.parent.chmod(0o700)  # mkdir leaves an existing directory's mode as it is
+        # mkstemp creates the file with mode 0600 (POSIX; on Windows the file inherits the
+        # directory's ACL): only this user can read the tokens.
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix='.oauth-login-')
         try:
             with os.fdopen(fd, 'w') as f:
@@ -399,7 +452,11 @@ class BrowserLogin:
             if isinstance(tokens.get('access_token'), str) and isinstance(
                 tokens.get('expires_at'), (int, float)
             ):
-                return tokens
+                if tokens.get('config') == self.config.fingerprint:
+                    return tokens
+                # Another provider, client or OpenSearch audience wrote this file.
+                logger.warning('OAuth login file belongs to another configuration; logging in')
+                return None
         except FileNotFoundError:
             return None
         except Exception:

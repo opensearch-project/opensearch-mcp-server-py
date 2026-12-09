@@ -520,9 +520,11 @@ Set `MCP_OAUTH_ENABLED`, `MCP_OAUTH_AUTHORIZATION_URL`, `MCP_OAUTH_TOKEN_URL`, `
 }
 ```
 
-In MCP Inspector, choose the STDIO transport with the same command, arguments and environment variables. To log out, delete the token file. Port 9900 (the redirect URI's port) must be free while a login is pending, so stop a streaming server using it first.
+In MCP Inspector, choose the STDIO transport with the same command, arguments and environment variables. To log out, delete the token file. The file records which token endpoint, client ID and OpenSearch audience its tokens belong to; a server with another configuration ignores it and logs in again, which replaces it, so give servers for different providers or clusters their own `MCP_OAUTH_TOKEN_FILE`. The redirect URI must use a loopback IP address (`127.0.0.1` or `[::1]`), not `localhost` (RFC 8252, section 8.3). Port 9900 (the redirect URI's port) must be free while a login is pending, so stop a streaming server using it first.
 
 If your provider requires a confidential client, also set `MCP_OAUTH_CLIENT_SECRET`. To exchange the login token for a separate OpenSearch token (RFC 8693, as in the streaming mode above) instead of sending it as is, set `MCP_OAUTH_OPENSEARCH_AUDIENCE` and `MCP_OAUTH_CLIENT_SECRET`; the client then also needs token exchange allowed and its own client ID in the login token's audience.
+
+With the login on, every OpenSearch tool call uses the user's token: `OPENSEARCH_USERNAME`, `OPENSEARCH_PASSWORD` and the AWS credential variables are ignored, and the server logs a warning at startup if they are set. The version check at startup, which decides the version-gated tools, runs before any login, with those variables or without credentials; if that identity cannot read the cluster version, version gating is skipped and every tool that passes the other filters is listed.
 
 In the example, `set -a; source examples/oauth-keycloak/.env.example; set +a; python examples/oauth-keycloak/smoke.py --login` starts the stdio server itself with `opensearch-mcp-stdio` and logs `alice` and `bob` in headlessly. If you started the stack before this client existed, recreate it (`docker compose ... down`, then `up`) so Keycloak re-imports the realm.
 
@@ -775,9 +777,9 @@ If the port is omitted, this server inserts the usual HTTP(S) default so traffic
 | `MCP_OAUTH_AUDIENCE` | No | `MCP_OAUTH_RESOURCE_URL` | Required token audience; override only with an audience identifying this MCP server |
 | `MCP_OAUTH_ALGORITHMS` | No | `RS256` | Space- or comma-separated allowlist of asymmetric JWT signing algorithms |
 | `MCP_OAUTH_AUTHORIZATION_URL` | Required for the stdio browser login | `''` | Provider authorization endpoint |
-| `MCP_OAUTH_REDIRECT_URI` | No (stdio) | `http://127.0.0.1:9900/oauth/callback` | Loopback `http` redirect URI the login listens on; must be registered at the provider |
+| `MCP_OAUTH_REDIRECT_URI` | No (stdio) | `http://127.0.0.1:9900/oauth/callback` | `http` redirect URI on a loopback IP address (`127.0.0.1` or `[::1]`, not `localhost`) with an explicit port; the login listens on it, and it must be registered at the provider |
 | `MCP_OAUTH_LOGIN_SCOPES` | No (stdio) | `openid` | Scopes requested at login. Some providers return a refresh token only with `offline_access` |
-| `MCP_OAUTH_TOKEN_FILE` | No (stdio) | `~/.opensearch-mcp/oauth-login.json` | File (mode `0600`) holding the provider tokens; delete it to log out |
+| `MCP_OAUTH_TOKEN_FILE` | No (stdio) | `~/.opensearch-mcp/oauth-login.json` | File holding the provider tokens, mode `0600` in a `0700` folder (on Windows it inherits the folder's permissions, so keep it under your user profile); delete it to log out |
 
 ### SSL & Security Variables
 

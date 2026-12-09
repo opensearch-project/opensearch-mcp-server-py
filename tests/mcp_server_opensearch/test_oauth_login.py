@@ -4,6 +4,8 @@
 import base64
 import hashlib
 import json
+import logging
+import os
 import pytest
 import socket
 import stat
@@ -11,6 +13,7 @@ import subprocess
 import threading
 import urllib.error
 import urllib.request
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from mcp_server_opensearch import oauth_login
 from mcp_server_opensearch.oauth_login import (
@@ -185,6 +188,7 @@ def test_load_login_config_requires_fields(monkeypatch, name):
         'https://127.0.0.1:9900/oauth/callback',
         'http://example.com:9900/oauth/callback',
         'http://127.0.0.1/oauth/callback',
+        'http://localhost:9900/oauth/callback',
     ],
 )
 def test_redirect_uri_must_be_loopback_http(monkeypatch, uri):
@@ -227,7 +231,8 @@ def test_callback_redeems_code_and_stores_tokens(make_login, token_server):
     assert challenge == expected
     assert login.subject_token() == 'at-1'
     path = login.config.token_file
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    if os.name != 'nt':  # POSIX permissions; on Windows the file inherits the folder's ACL
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
 def test_confidential_client_uses_basic_auth(make_login, token_server):
@@ -464,3 +469,95 @@ def test_deleted_token_file_logs_out(make_login, token_server):
     with pytest.raises(LoginRequired):
         login.subject_token()
     assert len(opened) == 2
+
+
+def test_ipv6_loopback_redirect_uri_is_accepted(monkeypatch):
+    set_env(monkeypatch, MCP_OAUTH_REDIRECT_URI='http://[::1]:9900/oauth/callback')
+    assert load_login_config().redirect_uri == 'http://[::1]:9900/oauth/callback'
+
+
+def ipv6_loopback_available() -> bool:
+    try:
+        with socket.socket(socket.AF_INET6) as s:
+            s.bind(('::1', 0))
+        return True
+    except OSError:
+        return False
+
+
+@pytest.mark.skipif(not ipv6_loopback_available(), reason='no IPv6 loopback')
+def test_ipv6_loopback_redirect_uri_listens(make_login, token_server):
+    _, state = token_server
+    login, _ = make_login()
+    with socket.socket(socket.AF_INET6) as s:
+        s.bind(('::1', 0))
+        port = s.getsockname()[1]
+    login.config = replace(login.config, redirect_uri=f'http://[::1]:{port}/oauth/callback')
+    login_now(login, state)
+    assert login.subject_token() == 'at-1'
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'token_url': 'https://other-idp.example/token'},
+        {'client_id': 'other-client'},
+    ],
+)
+def test_tokens_of_another_configuration_are_not_used(make_login, token_server, change):
+    """Two servers sharing a token file must not hand each other's provider token on."""
+    _, state = token_server
+    login, _ = make_login()
+    login_now(login, state)
+    other = BrowserLogin(
+        replace(login.config, **change), open_browser=lambda url: None, now=Clock()
+    )
+    try:
+        with pytest.raises(LoginRequired):
+            other.subject_token()
+    finally:
+        other.close()
+
+
+def test_tokens_of_another_exchange_audience_are_not_used(make_login, token_server):
+    from mcp_server_opensearch.oauth import TokenExchangeConfig
+
+    _, state = token_server
+    login, _ = make_login()
+    login_now(login, state)
+    exchange = TokenExchangeConfig(
+        token_url=login.config.token_url,
+        client_id='mcp-client',
+        client_secret='secret',
+        audience='other-opensearch',
+        scope='',
+    )
+    other = BrowserLogin(
+        replace(login.config, exchange=exchange), open_browser=lambda url: None, now=Clock()
+    )
+    try:
+        with pytest.raises(LoginRequired):
+            other.subject_token()
+    finally:
+        other.close()
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='POSIX permissions')
+def test_store_tightens_an_existing_token_directory(make_login, token_server):
+    _, state = token_server
+    login, _ = make_login()
+    folder = login.config.token_file.parent / 'shared'
+    folder.mkdir(mode=0o755)
+    folder.chmod(0o755)
+    login.config = replace(login.config, token_file=folder / 'login.json')
+    login_now(login, state)
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+
+
+@pytest.mark.parametrize('name', ['OPENSEARCH_USERNAME', 'OPENSEARCH_PASSWORD', 'AWS_IAM_ARN'])
+def test_credentials_ignored_by_the_login_are_warned_about(monkeypatch, caplog, name):
+    set_env(monkeypatch, **{name: 'value-that-must-not-be-logged'})
+    with caplog.at_level(logging.WARNING, logger='mcp_server_opensearch.oauth_login'):
+        load_login_config()
+    assert name in caplog.text
+    assert 'value-that-must-not-be-logged' not in caplog.text

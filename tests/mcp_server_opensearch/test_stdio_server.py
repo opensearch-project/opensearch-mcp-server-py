@@ -271,6 +271,7 @@ async def test_serve_installs_browser_login_after_tool_probe(
         'MCP_OAUTH_CLIENT_SECRET': 'secret',
         'MCP_OAUTH_OPENSEARCH_AUDIENCE': 'opensearch',
         'MCP_OAUTH_TOKEN_FILE': str(tmp_path / 'login.json'),
+        'OPENSEARCH_URL': 'https://opensearch.example',
     }.items():
         monkeypatch.setenv(name, value)
     seen_during_probe = []
@@ -289,3 +290,28 @@ async def test_serve_installs_browser_login_after_tool_probe(
         assert login.config.token_file == tmp_path / 'login.json'
     finally:
         oauth_login.set_browser_login(None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('url', [None, '', 'http://opensearch.example', 'https://x.example/?a=1'])
+async def test_serve_rejects_invalid_opensearch_url_at_startup(monkeypatch, tmp_path, url):
+    """Single mode with the browser login checks OPENSEARCH_URL before starting, like #227."""
+    from mcp_server_opensearch.stdio_server import serve
+
+    for name, value in {
+        'MCP_OAUTH_ENABLED': 'true',
+        'MCP_OAUTH_AUTHORIZATION_URL': 'https://idp.example/auth',
+        'MCP_OAUTH_TOKEN_URL': 'https://idp.example/token',
+        'MCP_OAUTH_CLIENT_ID': 'mcp-client',
+        'MCP_OAUTH_TOKEN_FILE': str(tmp_path / 'login.json'),
+    }.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv('MCP_OAUTH_OPENSEARCH_AUDIENCE', raising=False)
+    if url is None:
+        monkeypatch.delenv('OPENSEARCH_URL', raising=False)
+    else:
+        monkeypatch.setenv('OPENSEARCH_URL', url)
+    with patch('mcp_server_opensearch.stdio_server.get_tools') as get_tools:
+        with pytest.raises(ValueError, match='OPENSEARCH_URL'):
+            await serve()
+    get_tools.assert_not_called()
