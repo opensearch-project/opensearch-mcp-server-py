@@ -543,15 +543,56 @@ def test_tokens_of_another_exchange_audience_are_not_used(make_login, token_serv
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='POSIX permissions')
-def test_store_tightens_an_existing_token_directory(make_login, token_server):
+def test_store_creates_a_private_token_directory(make_login, token_server):
     _, state = token_server
     login, _ = make_login()
-    folder = login.config.token_file.parent / 'shared'
-    folder.mkdir(mode=0o755)
-    folder.chmod(0o755)
+    folder = login.config.token_file.parent / 'new'
     login.config = replace(login.config, token_file=folder / 'login.json')
     login_now(login, state)
     assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='POSIX permissions')
+def test_store_leaves_an_existing_directory_as_it_is(make_login, token_server):
+    """A folder the user named may be shared on purpose; the 0600 file protects the tokens."""
+    _, state = token_server
+    login, _ = make_login()
+    folder = login.config.token_file.parent / 'shared'
+    folder.mkdir()
+    folder.chmod(0o755)
+    login.config = replace(login.config, token_file=folder / 'login.json')
+    login_now(login, state)
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o755
+    assert login.subject_token() == 'at-1'
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='POSIX permissions')
+def test_failed_chmod_does_not_fail_the_login(make_login, token_server, monkeypatch, caplog):
+    _, state = token_server
+    login, _ = make_login()
+    login.config = replace(
+        login.config, token_file=login.config.token_file.parent / 'n' / 'l.json'
+    )
+
+    def refuse(self, mode):
+        raise PermissionError('not the owner')
+
+    monkeypatch.setattr(oauth_login.Path, 'chmod', refuse)
+    with caplog.at_level(logging.WARNING, logger='mcp_server_opensearch.oauth_login'):
+        login_now(login, state)
+    assert login.subject_token() == 'at-1'
+    assert 'not the owner' in caplog.text
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='POSIX permissions')
+def test_shared_token_directory_is_warned_about_at_startup(monkeypatch, caplog, tmp_path):
+    folder = tmp_path / 'shared'
+    folder.mkdir()
+    folder.chmod(0o755)
+    set_env(monkeypatch, MCP_OAUTH_TOKEN_FILE=str(folder / 'login.json'))
+    with caplog.at_level(logging.WARNING, logger='mcp_server_opensearch.oauth_login'):
+        load_login_config()
+    assert str(folder) in caplog.text
 
 
 @pytest.mark.parametrize('name', ['OPENSEARCH_USERNAME', 'OPENSEARCH_PASSWORD', 'AWS_IAM_ARN'])

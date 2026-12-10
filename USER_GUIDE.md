@@ -779,7 +779,7 @@ If the port is omitted, this server inserts the usual HTTP(S) default so traffic
 | `MCP_OAUTH_AUTHORIZATION_URL` | Required for the stdio browser login | `''` | Provider authorization endpoint |
 | `MCP_OAUTH_REDIRECT_URI` | No (stdio) | `http://127.0.0.1:9900/oauth/callback` | `http` redirect URI on a loopback IP address (`127.0.0.1` or `[::1]`, not `localhost`) with an explicit port; the login listens on it, and it must be registered at the provider |
 | `MCP_OAUTH_LOGIN_SCOPES` | No (stdio) | `openid` | Scopes requested at login. Some providers return a refresh token only with `offline_access` |
-| `MCP_OAUTH_TOKEN_FILE` | No (stdio) | `~/.opensearch-mcp/oauth-login.json` | File holding the provider tokens, mode `0600` in a `0700` folder (on Windows it inherits the folder's permissions, so keep it under your user profile); delete it to log out |
+| `MCP_OAUTH_TOKEN_FILE` | No (stdio) | `~/.opensearch-mcp/oauth-login.json` | File holding the provider tokens, mode `0600`. A folder the server creates for it is `0700`; an existing folder is left as it is, with a warning at startup if other users can open it. On Windows the file inherits the folder's permissions, so keep it under your user profile. Delete the file to log out |
 
 ### SSL & Security Variables
 

@@ -121,6 +121,14 @@ def load_login_config() -> LoginConfig | None:
     exchange = (
         load_exchange_config() if os.getenv('MCP_OAUTH_OPENSEARCH_AUDIENCE', '').strip() else None
     )
+    token_file = Path(
+        os.getenv('MCP_OAUTH_TOKEN_FILE', '').strip() or DEFAULT_TOKEN_FILE
+    ).expanduser()
+    if os.name != 'nt' and token_file.parent.is_dir() and token_file.parent.stat().st_mode & 0o077:
+        logger.warning(
+            'The OAuth login folder %s is open to other users; the token file itself is 0600',
+            token_file.parent,
+        )
     return LoginConfig(
         authorization_url=validate_oauth_url(
             _required_env('MCP_OAUTH_AUTHORIZATION_URL'), 'MCP_OAUTH_AUTHORIZATION_URL'
@@ -132,9 +140,7 @@ def load_login_config() -> LoginConfig | None:
             os.getenv('MCP_OAUTH_REDIRECT_URI', '').strip() or DEFAULT_REDIRECT_URI
         ),
         scopes=os.getenv('MCP_OAUTH_LOGIN_SCOPES', '').strip() or 'openid',
-        token_file=Path(
-            os.getenv('MCP_OAUTH_TOKEN_FILE', '').strip() or DEFAULT_TOKEN_FILE
-        ).expanduser(),
+        token_file=token_file,
         exchange=exchange,
     )
 
@@ -428,9 +434,15 @@ class BrowserLogin:
             'config': self.config.fingerprint,
         }
         path = self.config.token_file
+        created = not path.parent.exists()
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if os.name != 'nt':
-            path.parent.chmod(0o700)  # mkdir leaves an existing directory's mode as it is
+        # Tighten only a folder this created (mkdir's mode is masked by the umask): a folder the
+        # user named may be shared on purpose or owned by someone else, and the file is 0600.
+        if created and os.name != 'nt':
+            try:
+                path.parent.chmod(0o700)
+            except OSError as e:
+                logger.warning('Could not restrict the OAuth login folder to this user: %s', e)
         # mkstemp creates the file with mode 0600 (POSIX; on Windows the file inherits the
         # directory's ACL): only this user can read the tokens.
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix='.oauth-login-')
