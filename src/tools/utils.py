@@ -13,7 +13,11 @@ def format_json(data) -> str:
     All tool responses should use this function instead of calling json.dumps
     directly to ensure consistent formatting across the codebase.
     """
-    return json.dumps(data, separators=(',', ':'), ensure_ascii=False)
+    formatted = json.dumps(data, separators=(',', ':'), ensure_ascii=False)
+    # Escape surrogate code points that cannot be encoded as UTF-8. Keeping these
+    # as JSON escapes preserves the source value without breaking MCP serialization
+    # or escaping ordinary non-ASCII text such as CJK characters and emoji.
+    return formatted.encode('utf-8', errors='backslashreplace').decode('utf-8')
 
 
 def is_tool_compatible(current_version: Version | None, tool_info: dict = {}):
