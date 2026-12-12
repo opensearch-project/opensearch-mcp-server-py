@@ -208,6 +208,13 @@ async def search_index_tool(args: SearchIndexArgs) -> list[dict]:
                 if 'total' in shards:
                     count += f' of {shards["total"]}'
                 warnings.append(f'Failed shards: {count}.')
+            # Recovering primaries can be missing from both successful and failed counts.
+            elif (
+                'successful' in shards
+                and 'total' in shards
+                and shards['successful'] < shards['total']
+            ):
+                warnings.append(f'Successful shards: {shards["successful"]} of {shards["total"]}.')
             if warnings:
                 message = 'Warning: Results may be incomplete. ' + ' '.join(warnings)
                 content.append({'type': 'text', 'text': message})

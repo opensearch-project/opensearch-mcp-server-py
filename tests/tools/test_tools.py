@@ -343,6 +343,12 @@ class TestTools:
             ({'timed_out': False, '_shards': {'failed': 0}}, {}, None),
             ({}, {}, None),
             ({'timed_out': True}, {}, 'Search timed out.'),
+            ({'_shards': {'total': 2, 'successful': 2, 'skipped': 1, 'failed': 0}}, {}, None),
+            (
+                {'_shards': {'total': 2, 'successful': 1, 'skipped': 0, 'failed': 0}},
+                {},
+                'Successful shards: 1 of 2.',
+            ),
             (
                 {'_shards': {'failed': 2, 'total': 4}},
                 {'hits': {'hits': [{'_source': {'name': 'Ada'}}]}},
