@@ -19,25 +19,26 @@ import logging
 import time
 from mcp.types import CallToolResult, ContentBlock, TextContent
 from mcp_server_opensearch.client_context import client_name_var
+from tools.utils import escape_unicode_surrogates
 
 
 logger = logging.getLogger(__name__)
 
 
 def _build_call_tool_result(result: list, is_error: bool) -> CallToolResult:
-    # Convert a tool's raw content list into a CallToolResult.
-
+    """Build the shared tool response with UTF-8-safe text blocks."""
     content: list[ContentBlock] = []
     for item in result or []:
         if isinstance(item, dict):
-            content.append(
-                TextContent(
-                    type=item.get('type', 'text'),
-                    text=item.get('text', ''),
-                )
+            item = TextContent(
+                type=item.get('type', 'text'),
+                text=item.get('text', ''),
             )
-        else:
-            content.append(item)
+        if isinstance(item, TextContent):
+            text = escape_unicode_surrogates(item.text)
+            if text != item.text:
+                item = item.model_copy(update={'text': text})
+        content.append(item)
 
     return CallToolResult(content=content, is_error=is_error)
 

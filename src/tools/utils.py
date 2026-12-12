@@ -7,6 +7,13 @@ import yaml
 from semver import Version
 
 
+def escape_unicode_surrogates(text: str) -> str:
+    """Escape surrogate code points without changing valid Unicode."""
+    if text.isascii():
+        return text
+    return text.encode('utf-8', errors='backslashreplace').decode('utf-8')
+
+
 def format_json(data) -> str:
     """Format data as compact JSON with non-ASCII character preservation.
 
@@ -17,7 +24,7 @@ def format_json(data) -> str:
     # Escape surrogate code points that cannot be encoded as UTF-8. Keeping these
     # as JSON escapes preserves the source value without breaking MCP serialization
     # or escaping ordinary non-ASCII text such as CJK characters and emoji.
-    return formatted.encode('utf-8', errors='backslashreplace').decode('utf-8')
+    return escape_unicode_surrogates(formatted)
 
 
 def is_tool_compatible(current_version: Version | None, tool_info: dict = {}):
