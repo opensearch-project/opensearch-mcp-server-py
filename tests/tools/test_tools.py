@@ -315,7 +315,11 @@ class TestTools:
     async def test_search_index_tool(self):
         """Test search_index_tool successful."""
         # Setup
-        mock_results = {'hits': {'total': {'value': 1}, 'hits': [{'_source': {'field': 'value'}}]}}
+        mock_results = {
+            'timed_out': True,
+            '_shards': {'failed': 1, 'total': 2},
+            'hits': {'total': {'value': 1}, 'hits': [{'_source': {'field': 'value'}}]},
+        }
         self.mock_client.search.return_value = mock_results
         # Execute
         args = self.SearchIndexArgs(
@@ -330,6 +334,47 @@ class TestTools:
         # The search_index function adds size to the query body (default 10, max 100)
         self.mock_client.search.assert_called_once_with(
             index='test-index', body={'match_all': {}, 'size': 10}
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        'metadata, payload, warning',
+        [
+            ({'timed_out': False, '_shards': {'failed': 0}}, {}, None),
+            ({}, {}, None),
+            ({'timed_out': True}, {}, 'Search timed out.'),
+            (
+                {'_shards': {'failed': 2, 'total': 4}},
+                {'hits': {'hits': [{'_source': {'name': 'Ada'}}]}},
+                'Failed shards: 2 of 4.',
+            ),
+            (
+                {'timed_out': True, '_shards': {'failed': 1}},
+                {'aggregations': {'count': {'value': 3}}},
+                'Search timed out. Failed shards: 1.',
+            ),
+        ],
+    )
+    async def test_search_index_csv_completeness(self, metadata, payload, warning):
+        args = self.SearchIndexArgs(
+            index='test-index',
+            query_dsl={'match_all': {}},
+            format='csv',
+            opensearch_cluster_name='',
+        )
+        response = {'hits': {'hits': []}, **payload}
+        self.mock_client.search.return_value = response
+        baseline = await self._search_index_tool(args)
+        assert len(baseline) == 1
+        assert baseline[0]['text'].startswith('Search results from test-index (CSV format):')
+
+        self.mock_client.search.return_value = {**response, **metadata}
+        result = await self._search_index_tool(args)
+        assert result[0] == baseline[0]
+        assert result[1:] == (
+            [{'type': 'text', 'text': f'Warning: Results may be incomplete. {warning}'}]
+            if warning
+            else []
         )
 
     @pytest.mark.asyncio
