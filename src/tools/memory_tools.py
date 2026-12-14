@@ -26,7 +26,7 @@ from .tool_annotations import read_only_annotations, write_annotations
 from .tool_logging import log_tool_error
 from .tool_params import baseToolArgs
 from datetime import datetime, timezone
-from pydantic import Field
+from pydantic import ConfigDict, Field
 from typing import Any, Optional
 
 
@@ -451,8 +451,8 @@ class SaveMemoryArgs(baseToolArgs):
         description='Comma-separated tags for categorizing the memory (e.g. "preference,food").',
     )
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {
                     'memory': 'User prefers vegetarian food and is allergic to nuts',
@@ -467,6 +467,7 @@ class SaveMemoryArgs(baseToolArgs):
                 },
             ]
         }
+    )
 
 
 class SearchMemoryArgs(baseToolArgs):
@@ -510,8 +511,8 @@ class SearchMemoryArgs(baseToolArgs):
         ),
     )
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {
                     'query': 'dietary preferences',
@@ -525,6 +526,7 @@ class SearchMemoryArgs(baseToolArgs):
                 },
             ]
         }
+    )
 
 
 class DeleteMemoryArgs(baseToolArgs):
@@ -532,12 +534,13 @@ class DeleteMemoryArgs(baseToolArgs):
 
     memory_id: str = Field(description='The ID of the memory document to delete.')
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {'memory_id': 'abc123xyz'},
             ]
         }
+    )
 
 
 # ---------------------------------------------------------------------------
