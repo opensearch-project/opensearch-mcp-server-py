@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from enum import Enum
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic_core import PydanticCustomError
 from tools.tool_params import baseToolArgs
 from typing import Any, Dict, List, Literal, Optional, Set
@@ -94,8 +94,8 @@ class CreateAgenticMemorySessionArgs(BaseAgenticMemoryContainerArgs):
         default=None, description='Namespace information for organizing the session.'
     )
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {
                     'memory_container_id': 'SdjmmpgBOh0h20Y9kWuN',
@@ -128,6 +128,7 @@ class CreateAgenticMemorySessionArgs(BaseAgenticMemoryContainerArgs):
                 },
             ]
         }
+    )
 
 
 class AddAgenticMemoriesArgs(BaseAgenticMemoryContainerArgs):
@@ -206,8 +207,8 @@ class AddAgenticMemoriesArgs(BaseAgenticMemoryContainerArgs):
 
         return self
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {
                     'memory_container_id': 'SdjmmpgBOh0h20Y9kWuN',
@@ -270,6 +271,7 @@ class AddAgenticMemoriesArgs(BaseAgenticMemoryContainerArgs):
                 },
             ]
         }
+    )
 
 
 class GetAgenticMemoryArgs(BaseAgenticMemoryContainerArgs):
@@ -282,8 +284,8 @@ class GetAgenticMemoryArgs(BaseAgenticMemoryContainerArgs):
     )
     id: str = Field(..., description='The ID of the memory to retrieve.')
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {
                     'memory_container_id': 'HudqiJkB1SltqOcZusVU',
@@ -312,6 +314,7 @@ class GetAgenticMemoryArgs(BaseAgenticMemoryContainerArgs):
                 },
             ]
         }
+    )
 
 
 class UpdateAgenticMemoryArgs(BaseAgenticMemoryContainerArgs):
@@ -424,8 +427,8 @@ class UpdateAgenticMemoryArgs(BaseAgenticMemoryContainerArgs):
 
         return self
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {
                     'memory_container_id': 'HudqiJkB1SltqOcZusVU',
@@ -474,6 +477,7 @@ class UpdateAgenticMemoryArgs(BaseAgenticMemoryContainerArgs):
                 },
             ]
         }
+    )
 
 
 class DeleteAgenticMemoryByIDArgs(BaseAgenticMemoryContainerArgs):
@@ -486,8 +490,8 @@ class DeleteAgenticMemoryByIDArgs(BaseAgenticMemoryContainerArgs):
     )
     id: str = Field(..., description='The ID of the specific memory to delete.')
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {
                     # The unique identifier for the memory container from which the memory will be deleted
@@ -517,6 +521,7 @@ class DeleteAgenticMemoryByIDArgs(BaseAgenticMemoryContainerArgs):
                 },
             ]
         }
+    )
 
 
 class DeleteAgenticMemoryByQueryArgs(BaseAgenticMemoryContainerArgs):
@@ -532,8 +537,8 @@ class DeleteAgenticMemoryByQueryArgs(BaseAgenticMemoryContainerArgs):
         description='The query to match the memories you want to delete. This should be a valid OpenSearch query DSL object.',
     )
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {
                     # The unique identifier for the memory container from which memories will be deleted
@@ -557,6 +562,7 @@ class DeleteAgenticMemoryByQueryArgs(BaseAgenticMemoryContainerArgs):
                 },
             ]
         }
+    )
 
 
 class SearchAgenticMemoryArgs(BaseAgenticMemoryContainerArgs):
@@ -572,8 +578,8 @@ class SearchAgenticMemoryArgs(BaseAgenticMemoryContainerArgs):
         default=None, description='Sort specification for the search results.'
     )
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {
                     # The unique identifier for the memory container to search within
@@ -625,6 +631,7 @@ class SearchAgenticMemoryArgs(BaseAgenticMemoryContainerArgs):
                 },
             ]
         }
+    )
 
 
 __all__ = [

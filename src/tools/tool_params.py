@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from mcp_server_opensearch.global_state import get_mode
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from typing import Any, Dict, Literal, Optional, Type, TypeVar
 
 
@@ -163,10 +163,11 @@ class GetClusterStateArgs(baseToolArgs):
         default=None, description='Limit the information returned to the specified indices'
     )
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [{'metric': 'nodes', 'index': 'my_index'}, {'metric': '_all'}]
         }
+    )
 
 
 class GetSegmentsArgs(baseToolArgs):
@@ -177,13 +178,14 @@ class GetSegmentsArgs(baseToolArgs):
         description='Limit the information returned to the specified indices. If not provided, returns segments for all indices.',
     )
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {'index': 'my_index'},
                 {},  # Empty example to show all segments
             ]
         }
+    )
 
 
 class CatNodesArgs(baseToolArgs):
@@ -194,13 +196,14 @@ class CatNodesArgs(baseToolArgs):
         description='A comma-separated list of metrics to display. Available metrics include: id, name, ip, port, role, master, heap.percent, ram.percent, cpu, load_1m, load_5m, load_15m, disk.total, disk.used, disk.avail, disk.used_percent',
     )
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {'metrics': 'name,ip,heap.percent,cpu,load_1m'},
                 {},  # Empty example to show all node metrics
             ]
         }
+    )
 
 
 class GetIndexInfoArgs(baseToolArgs):
@@ -210,8 +213,8 @@ class GetIndexInfoArgs(baseToolArgs):
         description='The name of the index to get detailed information for. Wildcards are supported.'
     )
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {'index': 'my_index'},
                 {
@@ -219,6 +222,7 @@ class GetIndexInfoArgs(baseToolArgs):
                 },
             ]
         }
+    )
 
 
 class GetIndexStatsArgs(baseToolArgs):
@@ -232,10 +236,11 @@ class GetIndexStatsArgs(baseToolArgs):
         description='Limit the information returned to the specified metrics. Options include: _all, completion, docs, fielddata, flush, get, indexing, merge, query_cache, refresh, request_cache, search, segments, store, warmer, bulk',
     )
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [{'index': 'my_index'}, {'index': 'my_index', 'metric': 'search,indexing'}]
         }
+    )
 
 
 class GetQueryInsightsArgs(baseToolArgs):
@@ -244,12 +249,13 @@ class GetQueryInsightsArgs(baseToolArgs):
     # No additional parameters needed for the basic implementation
     # The tool will simply call GET /_insights/top_queries without parameters
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {}  # Empty example as no additional parameters are required
             ]
         }
+    )
 
 
 class GetNodesHotThreadsArgs(baseToolArgs):
@@ -258,12 +264,13 @@ class GetNodesHotThreadsArgs(baseToolArgs):
     # No additional parameters needed for the basic implementation
     # The tool will simply call GET /_nodes/hot_threads without parameters
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {}  # Empty example as no additional parameters are required
             ]
         }
+    )
 
 
 class GetAllocationArgs(baseToolArgs):
@@ -272,12 +279,13 @@ class GetAllocationArgs(baseToolArgs):
     # No additional parameters needed for the basic implementation
     # The tool will simply call GET /_cat/allocation without parameters
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {}  # Empty example as no additional parameters are required
             ]
         }
+    )
 
 
 class GetLongRunningTasksArgs(baseToolArgs):
@@ -287,8 +295,8 @@ class GetLongRunningTasksArgs(baseToolArgs):
         default=10, description='The maximum number of tasks to return. Default is 10.'
     )
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {},  # Default example to show top 10 long-running tasks
                 {
@@ -296,6 +304,7 @@ class GetLongRunningTasksArgs(baseToolArgs):
                 },
             ]
         }
+    )
 
 
 class GetNodesArgs(baseToolArgs):
@@ -310,14 +319,15 @@ class GetNodesArgs(baseToolArgs):
         description='A comma-separated list of metric groups to include in the response. Options include: settings, os, process, jvm, thread_pool, transport, http, plugins, ingest, aggregations, indices. Defaults to all metrics.',
     )
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {},  # Get all nodes with all metrics
                 {'node_id': 'master:true', 'metric': 'process,transport'},
                 {'node_id': '_local', 'metric': 'jvm,os'},
             ]
         }
+    )
 
 
 class CreateSearchConfigurationArgs(baseToolArgs):
@@ -331,8 +341,8 @@ class CreateSearchConfigurationArgs(baseToolArgs):
         '\'{"query":{"match":{"title":"%SearchText%"}}}\''
     )
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {
                     'name': 'my-config',
@@ -341,6 +351,7 @@ class CreateSearchConfigurationArgs(baseToolArgs):
                 }
             ]
         }
+    )
 
 
 class GetSearchConfigurationArgs(baseToolArgs):
@@ -348,8 +359,9 @@ class GetSearchConfigurationArgs(baseToolArgs):
 
     search_configuration_id: str = Field(description='ID of the search configuration to retrieve')
 
-    class Config:
-        json_schema_extra = {'examples': [{'search_configuration_id': 'abc123'}]}
+    model_config = ConfigDict(
+        json_schema_extra={'examples': [{'search_configuration_id': 'abc123'}]}
+    )
 
 
 class DeleteSearchConfigurationArgs(baseToolArgs):
@@ -357,8 +369,9 @@ class DeleteSearchConfigurationArgs(baseToolArgs):
 
     search_configuration_id: str = Field(description='ID of the search configuration to delete')
 
-    class Config:
-        json_schema_extra = {'examples': [{'search_configuration_id': 'abc123'}]}
+    model_config = ConfigDict(
+        json_schema_extra={'examples': [{'search_configuration_id': 'abc123'}]}
+    )
 
 
 class GetQuerySetArgs(baseToolArgs):
@@ -366,12 +379,13 @@ class GetQuerySetArgs(baseToolArgs):
 
     query_set_id: str = Field(description='ID of the query set to retrieve')
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {'query_set_id': 'my-query-set-id'},
             ]
         }
+    )
 
 
 class CreateQuerySetArgs(baseToolArgs):
@@ -383,8 +397,8 @@ class CreateQuerySetArgs(baseToolArgs):
     )
     description: str = Field(default='', description='Optional description of the query set')
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {
                     'name': 'my-query-set',
@@ -393,6 +407,7 @@ class CreateQuerySetArgs(baseToolArgs):
                 },
             ]
         }
+    )
 
 
 class SampleQuerySetArgs(baseToolArgs):
@@ -413,8 +428,8 @@ class SampleQuerySetArgs(baseToolArgs):
     )
     description: str = Field(default='', description='Optional description of the query set')
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {'name': 'top-queries', 'query_set_size': 20},
                 {
@@ -430,6 +445,7 @@ class SampleQuerySetArgs(baseToolArgs):
                 },
             ]
         }
+    )
 
 
 class DeleteQuerySetArgs(baseToolArgs):
@@ -437,12 +453,13 @@ class DeleteQuerySetArgs(baseToolArgs):
 
     query_set_id: str = Field(description='ID of the query set to delete')
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {'query_set_id': 'my-query-set-id'},
             ]
         }
+    )
 
 
 class GetJudgmentListArgs(baseToolArgs):
@@ -450,8 +467,7 @@ class GetJudgmentListArgs(baseToolArgs):
 
     judgment_id: str = Field(description='ID of the judgment list to retrieve')
 
-    class Config:
-        json_schema_extra = {'examples': [{'judgment_id': 'abc123'}]}
+    model_config = ConfigDict(json_schema_extra={'examples': [{'judgment_id': 'abc123'}]})
 
 
 class CreateJudgmentListArgs(baseToolArgs):
@@ -465,8 +481,8 @@ class CreateJudgmentListArgs(baseToolArgs):
     )
     description: str = Field(default='', description='Optional description of the judgment list')
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {
                     'name': 'my-judgments',
@@ -479,6 +495,7 @@ class CreateJudgmentListArgs(baseToolArgs):
                 },
             ]
         }
+    )
 
 
 class CreateUBIJudgmentListArgs(baseToolArgs):
@@ -503,8 +520,8 @@ class CreateUBIJudgmentListArgs(baseToolArgs):
         description='End date for UBI event filtering in ISO format (YYYY-MM-DD)',
     )
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {'name': 'ubi-judgments', 'click_model': 'coec'},
                 {
@@ -516,6 +533,7 @@ class CreateUBIJudgmentListArgs(baseToolArgs):
                 },
             ]
         }
+    )
 
 
 class CreateLLMJudgmentListArgs(baseToolArgs):
@@ -539,8 +557,8 @@ class CreateLLMJudgmentListArgs(baseToolArgs):
         description='JSON array of document field names to include as context for the LLM, e.g. ["title", "description"]. Defaults to all fields.',
     )
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {
                     'name': 'llm-judgments',
@@ -559,6 +577,7 @@ class CreateLLMJudgmentListArgs(baseToolArgs):
                 },
             ]
         }
+    )
 
 
 class DeleteJudgmentListArgs(baseToolArgs):
@@ -566,8 +585,7 @@ class DeleteJudgmentListArgs(baseToolArgs):
 
     judgment_id: str = Field(description='ID of the judgment list to delete')
 
-    class Config:
-        json_schema_extra = {'examples': [{'judgment_id': 'abc123'}]}
+    model_config = ConfigDict(json_schema_extra={'examples': [{'judgment_id': 'abc123'}]})
 
 
 class GetExperimentArgs(baseToolArgs):
@@ -575,8 +593,7 @@ class GetExperimentArgs(baseToolArgs):
 
     experiment_id: str = Field(description='ID of the experiment to retrieve')
 
-    class Config:
-        json_schema_extra = {'examples': [{'experiment_id': 'abc123'}]}
+    model_config = ConfigDict(json_schema_extra={'examples': [{'experiment_id': 'abc123'}]})
 
 
 class CreateExperimentArgs(baseToolArgs):
@@ -610,8 +627,8 @@ class CreateExperimentArgs(baseToolArgs):
         'Example: ["judgment-id-1"] or ["judgment-id-1", "judgment-id-2"]',
     )
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {
                     'query_set_id': 'qs-123',
@@ -627,6 +644,7 @@ class CreateExperimentArgs(baseToolArgs):
                 },
             ]
         }
+    )
 
 
 class DeleteExperimentArgs(baseToolArgs):
@@ -634,8 +652,7 @@ class DeleteExperimentArgs(baseToolArgs):
 
     experiment_id: str = Field(description='ID of the experiment to delete')
 
-    class Config:
-        json_schema_extra = {'examples': [{'experiment_id': 'abc123'}]}
+    model_config = ConfigDict(json_schema_extra={'examples': [{'experiment_id': 'abc123'}]})
 
 
 _SRW_SEARCH_QUERY_BODY_DESCRIPTION = (
@@ -656,8 +673,7 @@ class SearchQuerySetsArgs(baseToolArgs):
 
     query_body: Optional[Any] = Field(default=None, description=_SRW_SEARCH_QUERY_BODY_DESCRIPTION)
 
-    class Config:
-        json_schema_extra = {'examples': _SRW_SEARCH_QUERY_BODY_EXAMPLES}
+    model_config = ConfigDict(json_schema_extra={'examples': _SRW_SEARCH_QUERY_BODY_EXAMPLES})
 
 
 class SearchSearchConfigurationsArgs(baseToolArgs):
@@ -665,8 +681,7 @@ class SearchSearchConfigurationsArgs(baseToolArgs):
 
     query_body: Optional[Any] = Field(default=None, description=_SRW_SEARCH_QUERY_BODY_DESCRIPTION)
 
-    class Config:
-        json_schema_extra = {'examples': _SRW_SEARCH_QUERY_BODY_EXAMPLES}
+    model_config = ConfigDict(json_schema_extra={'examples': _SRW_SEARCH_QUERY_BODY_EXAMPLES})
 
 
 class SearchJudgmentsArgs(baseToolArgs):
@@ -674,8 +689,7 @@ class SearchJudgmentsArgs(baseToolArgs):
 
     query_body: Optional[Any] = Field(default=None, description=_SRW_SEARCH_QUERY_BODY_DESCRIPTION)
 
-    class Config:
-        json_schema_extra = {'examples': _SRW_SEARCH_QUERY_BODY_EXAMPLES}
+    model_config = ConfigDict(json_schema_extra={'examples': _SRW_SEARCH_QUERY_BODY_EXAMPLES})
 
 
 class SearchExperimentsArgs(baseToolArgs):
@@ -683,8 +697,7 @@ class SearchExperimentsArgs(baseToolArgs):
 
     query_body: Optional[Any] = Field(default=None, description=_SRW_SEARCH_QUERY_BODY_DESCRIPTION)
 
-    class Config:
-        json_schema_extra = {'examples': _SRW_SEARCH_QUERY_BODY_EXAMPLES}
+    model_config = ConfigDict(json_schema_extra={'examples': _SRW_SEARCH_QUERY_BODY_EXAMPLES})
 
 
 class PplQueryArgs(baseToolArgs):
