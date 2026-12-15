@@ -8,6 +8,7 @@ import logging
 import math
 import os
 from decimal import Decimal
+from opensearch.path_params import quote_path_param
 from semver import Version
 from tools.agentic_memory.params import (
     AddAgenticMemoriesArgs,
@@ -356,9 +357,7 @@ async def get_nodes_info(args: GetNodesArgs) -> json:
         # Add node_id and metric if provided, each escaped as one path segment
         for value in (args.node_id, args.metric):
             if value:
-                if value in ('.', '..'):
-                    raise ValueError(f'Invalid path parameter value: {value!r}')
-                url_parts.append(quote(value, safe=',*:'))
+                url_parts.append(quote_path_param(value))
 
         url = '/'.join(url_parts)
 

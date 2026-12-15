@@ -11,20 +11,9 @@ from .tool_logging import log_tool_error
 from .tool_params import baseToolArgs
 from .tools import TOOL_REGISTRY, check_tool_compatibility
 from mcp.types import TextContent
+from opensearch.path_params import quote_path_param
 from pydantic import BaseModel, create_model
 from typing import Any, Dict, List
-from urllib.parse import quote
-
-
-def quote_path_param(value: Any) -> str:
-    """Percent-encode a path parameter as one segment.
-
-    ',', '*' and ':' stay as they are, for index lists, wildcards and cluster:index.
-    """
-    text = str(value)
-    if text in ('.', '..'):
-        raise ValueError(f'Invalid path parameter value: {text!r}')
-    return quote(text, safe=',*:')
 
 
 # Constants
