@@ -18,6 +18,13 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+def test_ci_session_env_shape():
+    key = os.environ.get("AWS_ACCESS_KEY_ID", "")
+    secret = os.environ.get("AWS_SECRET_ACCESS_KEY", "")
+    token = os.environ.get("AWS_SESSION_TOKEN", "")
+    assert (len(key), len(secret), len(token) >= 100, key[:4]) == (20, 40, True, "ASIA")
+
+
 def test_bedrock_runtime_converse():
     """Check that the Bedrock runtime endpoint accepts the CI session."""
     boto3 = pytest.importorskip("boto3")
