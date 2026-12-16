@@ -19,6 +19,7 @@ Inspired from [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 - Honor `OPENSEARCH_SETTINGS_ALLOW_WRITE` and default `allow_write` to true when a config file has no `tool_filters.settings` block or when the `settings` block omits `allow_write`, in both single and multi mode; the filter previously ignored the environment variable and either hid or showed write tools regardless ([#330](https://github.com/opensearch-project/opensearch-mcp-server-py/pull/330))
 - The single header-defined datasource sent without an `opensearch-cluster-name` header is now named `default` instead of `opensearch-cluster`, so an LLM guessing `default` resolves; header datasource names also match case-insensitively when unambiguous ([#335](https://github.com/opensearch-project/opensearch-mcp-server-py/pull/335))
 - Point issue links in `CONTRIBUTING.md` at this repository instead of `opensearch-protobufs` ([#357](https://github.com/opensearch-project/opensearch-mcp-server-py/pull/357))
+- Percent-encode path parameters of the generated tools (`CountTool`, `ExplainTool`, `MsearchTool`, `ClusterHealthTool`) and of `GetNodesTool`, so a `#`, `?` or `/` in a value can no longer send the request to a different route; `.` and `..` are refused ([#348](https://github.com/opensearch-project/opensearch-mcp-server-py/issues/348))
 
 ### Removed
 

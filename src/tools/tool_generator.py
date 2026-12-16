@@ -11,6 +11,7 @@ from .tool_logging import log_tool_error
 from .tool_params import baseToolArgs
 from .tools import TOOL_REGISTRY, check_tool_compatibility
 from mcp.types import TextContent
+from opensearch.path_params import quote_path_param
 from pydantic import BaseModel, create_model
 from typing import Any, Dict, List
 
@@ -267,7 +268,7 @@ def generate_tool_from_group(base_name: str, endpoints: List[Dict]) -> Dict[str,
                 for param_name in path_parameters:
                     if param_name in params_dict:
                         formatted_path = formatted_path.replace(
-                            f'{{{param_name}}}', str(params_dict[param_name])
+                            f'{{{param_name}}}', quote_path_param(params_dict[param_name])
                         )
                         del params_dict[param_name]
                 method = selected_endpoint['method'].upper()  # HTTP method (GET, POST, etc.)
