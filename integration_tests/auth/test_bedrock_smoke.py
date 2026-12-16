@@ -62,17 +62,27 @@ def _accounts():
     return accounts
 
 
+def _role_names():
+    repo = _repo_name()
+    return [
+        "{}-{}".format(repo, ROLE_SUFFIX),
+        "{}-bedrock-access-role".format(repo),
+        "bedrock-access-role-for-{}".format(repo),
+    ]
+
+
 def _assume_bedrock_role(sts, token):
     for account in _accounts():
-        arn = "arn:aws:iam::{}:role/{}-{}".format(account, _repo_name(), ROLE_SUFFIX)
-        try:
-            return sts.assume_role_with_web_identity(
-                RoleArn=arn,
-                RoleSessionName="bedrock-smoke",
-                WebIdentityToken=token,
-            )["Credentials"]
-        except ClientError:
-            continue
+        for role_name in _role_names():
+            arn = "arn:aws:iam::{}:role/{}".format(account, role_name)
+            try:
+                return sts.assume_role_with_web_identity(
+                    RoleArn=arn,
+                    RoleSessionName="bedrock-smoke",
+                    WebIdentityToken=token,
+                )["Credentials"]
+            except ClientError:
+                continue
     pytest.fail("no candidate account accepted the OIDC token")
 
 
