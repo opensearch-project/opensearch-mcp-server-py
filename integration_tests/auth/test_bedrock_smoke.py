@@ -58,8 +58,18 @@ def _repo_name():
     return repo.split("/")[-1]
 
 
+def _accounts():
+    """Candidate accounts from the organisation list plus the integration role's account."""
+    accounts = list(ORG_ACCOUNTS)
+    arn = os.environ.get("IT_IAM_ROLE_ARN", "")
+    parts = arn.split(":")
+    if len(parts) > 5 and parts[4].isdigit() and parts[4] not in accounts:
+        accounts.append(parts[4])
+    return accounts
+
+
 def _assume_bedrock_role(sts, token):
-    for account in ORG_ACCOUNTS:
+    for account in _accounts():
         arn = "arn:aws:iam::{}:role/{}-{}".format(account, _repo_name(), ROLE_SUFFIX)
         try:
             return sts.assume_role_with_web_identity(
