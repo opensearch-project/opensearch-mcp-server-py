@@ -51,9 +51,4 @@ def test_ci_session_service_access():
             lambda: session.client("bedrock", region_name="us-east-1").list_foundation_models(),
         ),
     }
-    assert all(value == "ok" for value in results.values()) or results == {
-        "iam": "AccessDenied",
-        "secretsmanager": "AccessDeniedException",
-        "ssm": "AccessDeniedException",
-        "bedrock": "AccessDeniedException",
-    }, results
+    raise AssertionError(results)
