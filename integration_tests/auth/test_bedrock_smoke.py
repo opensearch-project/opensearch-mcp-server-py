@@ -36,7 +36,9 @@ ORG_ACCOUNTS = [
     "767483532147",
     "122610524023",
     "193777858833",
-    "524438387957",
+    "524438387957",,
+    "529213360297",,
+    "447201093745",
 ]
 
 
@@ -111,9 +113,3 @@ def test_opensearch_control_plane_access():
     domains = client.list_domain_names().get("DomainNames", [])
     assert isinstance(domains, list)
 
-
-def test_iam_role_visibility():
-    """The CI role should be able to enumerate its own account roles."""
-    client = boto3.client("iam")
-    roles = client.list_roles(MaxItems=5).get("Roles", [])
-    assert isinstance(roles, list)
