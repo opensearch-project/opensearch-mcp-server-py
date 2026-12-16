@@ -181,11 +181,15 @@ class OAuthConfig:
             )
 
 
-def load_oauth_config(host: str, port: int) -> OAuthConfig | None:
-    """Load OAuth resource-server settings from environment variables."""
-    if not _is_truthy(os.getenv('MCP_OAUTH_ENABLED')):
-        return None
+def _required_env(name: str) -> str:
+    value = os.getenv(name, '').strip()
+    if not value:
+        raise ValueError(f'{name} must be set when MCP_OAUTH_ENABLED=true')
+    return value
 
+
+def reject_incompatible_auth() -> None:
+    """Refuse OAuth together with caller-controlled connection or header auth."""
     if os.getenv('OPENSEARCH_HEADER_AUTH', '').strip().lower() == 'true':
         raise ValueError('OAuth token exchange cannot be combined with OPENSEARCH_HEADER_AUTH')
     if os.getenv('OPENSEARCH_DYNAMIC_CONNECTION', '').strip().lower() in {'true', '1'}:
@@ -193,22 +197,30 @@ def load_oauth_config(host: str, port: int) -> OAuthConfig | None:
             'OAuth token exchange cannot be combined with OPENSEARCH_DYNAMIC_CONNECTION'
         )
 
-    def required(name: str) -> str:
-        value = os.getenv(name, '').strip()
-        if not value:
-            raise ValueError(f'{name} must be set when MCP_OAUTH_ENABLED=true')
-        return value
 
-    issuer_url = validate_oauth_url(required('MCP_OAUTH_ISSUER_URL'), 'MCP_OAUTH_ISSUER_URL')
-    resource_url = validate_oauth_url(required('MCP_OAUTH_RESOURCE_URL'), 'MCP_OAUTH_RESOURCE_URL')
-    jwks_url = validate_oauth_url(required('MCP_OAUTH_JWKS_URL'), 'MCP_OAUTH_JWKS_URL')
-    exchange = TokenExchangeConfig(
-        token_url=validate_oauth_url(required('MCP_OAUTH_TOKEN_URL'), 'MCP_OAUTH_TOKEN_URL'),
-        client_id=required('MCP_OAUTH_CLIENT_ID'),
-        client_secret=required('MCP_OAUTH_CLIENT_SECRET'),
-        audience=required('MCP_OAUTH_OPENSEARCH_AUDIENCE'),
+def load_exchange_config() -> TokenExchangeConfig:
+    """Load the token-exchange client settings shared by every OAuth mode."""
+    reject_incompatible_auth()
+    return TokenExchangeConfig(
+        token_url=validate_oauth_url(_required_env('MCP_OAUTH_TOKEN_URL'), 'MCP_OAUTH_TOKEN_URL'),
+        client_id=_required_env('MCP_OAUTH_CLIENT_ID'),
+        client_secret=_required_env('MCP_OAUTH_CLIENT_SECRET'),
+        audience=_required_env('MCP_OAUTH_OPENSEARCH_AUDIENCE'),
         scope=os.getenv('MCP_OAUTH_OPENSEARCH_SCOPES', '').strip(),
     )
+
+
+def load_oauth_config(host: str, port: int) -> OAuthConfig | None:
+    """Load OAuth resource-server settings from environment variables."""
+    if not _is_truthy(os.getenv('MCP_OAUTH_ENABLED')):
+        return None
+
+    exchange = load_exchange_config()
+    issuer_url = validate_oauth_url(_required_env('MCP_OAUTH_ISSUER_URL'), 'MCP_OAUTH_ISSUER_URL')
+    resource_url = validate_oauth_url(
+        _required_env('MCP_OAUTH_RESOURCE_URL'), 'MCP_OAUTH_RESOURCE_URL'
+    )
+    jwks_url = validate_oauth_url(_required_env('MCP_OAUTH_JWKS_URL'), 'MCP_OAUTH_JWKS_URL')
     audience = os.getenv('MCP_OAUTH_AUDIENCE', '').strip() or resource_url
     if exchange.audience.rstrip('/') == audience.rstrip('/'):
         raise ValueError('MCP and OpenSearch must have distinct token audiences')

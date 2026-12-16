@@ -253,3 +253,65 @@ async def test_tool_execution_error(
     # Test tool execution error
     with pytest.raises(Exception, match='Tool error'):
         await call_tool_handler('test_tool', {})
+
+
+@pytest.mark.asyncio
+async def test_serve_installs_browser_login_after_tool_probe(
+    mock_server, mock_stdio, mock_generate_tools, monkeypatch, tmp_path
+):
+    """With OAuth on, the login is installed after get_tools, so startup opens no browser."""
+    from mcp_server_opensearch import oauth_login
+    from mcp_server_opensearch.stdio_server import serve
+
+    for name, value in {
+        'MCP_OAUTH_ENABLED': 'true',
+        'MCP_OAUTH_AUTHORIZATION_URL': 'https://idp.example/auth',
+        'MCP_OAUTH_TOKEN_URL': 'https://idp.example/token',
+        'MCP_OAUTH_CLIENT_ID': 'mcp-client',
+        'MCP_OAUTH_CLIENT_SECRET': 'secret',
+        'MCP_OAUTH_OPENSEARCH_AUDIENCE': 'opensearch',
+        'MCP_OAUTH_TOKEN_FILE': str(tmp_path / 'login.json'),
+        'OPENSEARCH_URL': 'https://opensearch.example',
+    }.items():
+        monkeypatch.setenv(name, value)
+    seen_during_probe = []
+
+    async def get_tools(*args, **kwargs):
+        seen_during_probe.append(oauth_login.get_browser_login())
+        return MOCK_TOOL_REGISTRY
+
+    try:
+        with patch('mcp_server_opensearch.stdio_server.get_tools', side_effect=get_tools):
+            asyncio.create_task(serve())
+            await asyncio.sleep(0.1)
+        assert seen_during_probe == [None]
+        login = oauth_login.get_browser_login()
+        assert login is not None
+        assert login.config.token_file == tmp_path / 'login.json'
+    finally:
+        oauth_login.set_browser_login(None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('url', [None, '', 'http://opensearch.example', 'https://x.example/?a=1'])
+async def test_serve_rejects_invalid_opensearch_url_at_startup(monkeypatch, tmp_path, url):
+    """Single mode with the browser login checks OPENSEARCH_URL before starting, like #227."""
+    from mcp_server_opensearch.stdio_server import serve
+
+    for name, value in {
+        'MCP_OAUTH_ENABLED': 'true',
+        'MCP_OAUTH_AUTHORIZATION_URL': 'https://idp.example/auth',
+        'MCP_OAUTH_TOKEN_URL': 'https://idp.example/token',
+        'MCP_OAUTH_CLIENT_ID': 'mcp-client',
+        'MCP_OAUTH_TOKEN_FILE': str(tmp_path / 'login.json'),
+    }.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv('MCP_OAUTH_OPENSEARCH_AUDIENCE', raising=False)
+    if url is None:
+        monkeypatch.delenv('OPENSEARCH_URL', raising=False)
+    else:
+        monkeypatch.setenv('OPENSEARCH_URL', url)
+    with patch('mcp_server_opensearch.stdio_server.get_tools') as get_tools:
+        with pytest.raises(ValueError, match='OPENSEARCH_URL'):
+            await serve()
+    get_tools.assert_not_called()

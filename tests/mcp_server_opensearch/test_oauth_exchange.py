@@ -497,3 +497,103 @@ def test_exchange_network_error_logging(caplog):
             ).exchange('token')
     assert 'http_status=unavailable category=request_error' in caplog.text
     assert 'secret-token' not in caplog.text
+
+
+class FakeLogin:
+    """Stands in for BrowserLogin: hands out a fixed subject token or raises."""
+
+    def __init__(self, exchange, subject=None, error=None):
+        self.config = Mock(exchange=exchange)
+        self._subject = subject
+        self._error = error
+
+    def subject_token(self):
+        if self._error:
+            raise self._error
+        return self._subject
+
+
+async def test_stdio_login_exchanges_subject_token(exchange_server, monkeypatch):
+    from mcp_server_opensearch.oauth_login import set_browser_login
+
+    url, config, key, state = exchange_server
+    monkeypatch.setenv('OPENSEARCH_URL', url)
+    subject = jwt.encode(
+        {'iss': config.issuer_url, 'aud': 'mcp', 'sub': 'alice', 'exp': int(time.time()) + 60},
+        key,
+        algorithm='RS256',
+    )
+    set_browser_login(FakeLogin(config.exchange, subject=subject))
+    reset = request_context_var.set(None)
+    try:
+        async with get_opensearch_client(baseToolArgs(opensearch_cluster_name='')) as client:
+            assert await client.info() == {'user': 'alice'}
+    finally:
+        request_context_var.reset(reset)
+        set_browser_login(None)
+    assert state['backend_users'] == ['alice']
+    assert state['requests'][0][1]['subject_token'] == [subject]
+
+
+async def test_stdio_login_required_becomes_authentication_error(exchange_server, monkeypatch):
+    from mcp_server_opensearch.oauth_login import LoginRequired, set_browser_login
+
+    url, config, _, state = exchange_server
+    monkeypatch.setenv('OPENSEARCH_URL', url)
+    set_browser_login(
+        FakeLogin(config.exchange, error=LoginRequired('https://idp.example/auth?x=1'))
+    )
+    reset = request_context_var.set(None)
+    try:
+        with pytest.raises(AuthenticationError, match=r'https://idp\.example/auth\?x=1'):
+            async with get_opensearch_client(baseToolArgs(opensearch_cluster_name='')):
+                pytest.fail('Must not create a backend client')
+    finally:
+        request_context_var.reset(reset)
+        set_browser_login(None)
+    assert not state['requests']
+
+
+async def test_stdio_login_rejects_override_before_login(exchange_server):
+    from mcp_server_opensearch.oauth_login import set_browser_login
+
+    _, config, _, state = exchange_server
+    login = FakeLogin(config.exchange, error=AssertionError('login must not start'))
+    set_browser_login(login)
+    reset = request_context_var.set(None)
+    try:
+        with pytest.raises(ConfigurationError, match='connection overrides'):
+            async with get_opensearch_client(
+                baseToolArgs(opensearch_cluster_name='', opensearch_url='https://attacker.example')
+            ):
+                pytest.fail('Must not create a backend client')
+    finally:
+        request_context_var.reset(reset)
+        set_browser_login(None)
+
+
+async def test_stdio_login_without_exchange_sends_login_token(exchange_server, monkeypatch):
+    from mcp_server_opensearch.oauth_login import set_browser_login
+
+    url, config, key, state = exchange_server
+    monkeypatch.setenv('OPENSEARCH_URL', url)
+    token = jwt.encode(
+        {
+            'iss': config.issuer_url,
+            'aud': 'opensearch',
+            'sub': 'alice',
+            'exp': int(time.time()) + 60,
+        },
+        key,
+        algorithm='RS256',
+    )
+    set_browser_login(FakeLogin(None, subject=token))
+    reset = request_context_var.set(None)
+    try:
+        async with get_opensearch_client(baseToolArgs(opensearch_cluster_name='')) as client:
+            assert await client.info() == {'user': 'alice'}
+    finally:
+        request_context_var.reset(reset)
+        set_browser_login(None)
+    assert state['backend_users'] == ['alice']
+    assert not state['requests']  # no token exchange

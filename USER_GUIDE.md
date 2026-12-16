@@ -475,6 +475,59 @@ Destinations are operator-controlled: `OPENSEARCH_URL` in single mode, or named 
 
 Exchanges use a 10-second HTTP timeout and do not follow redirects. Tokens are not cached between backend client creations; each exchange uses the current request's verified token. Plan identity-provider rate limits and latency for an exchange on every OpenSearch tool call; token caching and connection pooling are follow-up work. Exchange failures log a WARNING with the HTTP status (when available) and a fixed failure category, at most once per minute per exchange configuration; response bodies, tokens, and credentials are never logged. Token rejection logs include only the error category, at most once per minute per verifier, never tokens or untrusted key IDs. These sampled diagnostics are not a complete audit trail.
 
+`examples/oauth-keycloak` runs a local Keycloak and OpenSearch stack for trying this flow. Run all commands from the repository root. The realm, users, client secret and passwords are for local development only.
+
+```bash
+cd examples/oauth-keycloak && docker compose --env-file .env.example up -d --wait && docker compose --env-file .env.example cp opensearch:/usr/share/opensearch/config/root-ca.pem ./root-ca.pem && cd ../..
+```
+
+Start the server in the foreground (it blocks the shell, so use a second terminal for the steps below):
+
+```bash
+set -a; source examples/oauth-keycloak/.env.example; set +a
+python -m mcp_server_opensearch --transport stream --host 127.0.0.1 --port 9900
+```
+
+```bash
+claude mcp add --transport http opensearch-oauth http://127.0.0.1:9900/mcp/ --client-id claude-code --callback-port 33418
+```
+
+Then run `/mcp` in Claude Code and log in as `alice` (password `alice`, read access) or `bob` (password `bob`, no OpenSearch permissions). Optionally, `set -a; source examples/oauth-keycloak/.env.example; set +a; python examples/oauth-keycloak/smoke.py` runs an end-to-end check while the server runs.
+
+##### Browser login (stdio)
+
+With `MCP_OAUTH_ENABLED=true` the stdio server logs its user in itself, so an MCP client only needs a command, arguments and environment variables. The first tool call without a usable login opens the browser at your provider (authorization code with PKCE) and returns at once with "log in, then retry" and the login URL. The server takes the provider's redirect on a one-shot listener at `MCP_OAUTH_REDIRECT_URI`, keeps the provider tokens in `MCP_OAUTH_TOKEN_FILE` (mode `0600`, readable only by you), refreshes them, and sends the access token to OpenSearch on every tool call. Several server processes on one machine (for example Claude Desktop and Claude Code) share one login through that file. The stdio server belongs to one user on their own machine.
+
+Create one **public** client at the provider: standard (authorization code) flow, PKCE `S256`, redirect URI `http://127.0.0.1:9900/oauth/callback` (or your `MCP_OAUTH_REDIRECT_URI`). Its access tokens go to OpenSearch as they are, so they must carry what OpenSearch Security checks: the audience it requires (if any), the claim it reads the user name from (`subject_key`) and the roles claim (`roles_key`). No client secret is needed; every user runs the server on their own machine, where a secret could not stay secret. The example realm has this client as `opensearch-mcp-stdio`.
+
+Set `MCP_OAUTH_ENABLED`, `MCP_OAUTH_AUTHORIZATION_URL`, `MCP_OAUTH_TOKEN_URL`, `MCP_OAUTH_CLIENT_ID` and `OPENSEARCH_URL` (plus `OPENSEARCH_CA_CERT_PATH` if needed). The issuer, JWKS and resource URLs are not used over stdio. For Claude Desktop, in `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "opensearch": {
+      "command": "/path/to/python",
+      "args": ["-m", "mcp_server_opensearch"],
+      "env": {
+        "MCP_OAUTH_ENABLED": "true",
+        "MCP_OAUTH_AUTHORIZATION_URL": "https://idp.example.com/realms/example/protocol/openid-connect/auth",
+        "MCP_OAUTH_TOKEN_URL": "https://idp.example.com/realms/example/protocol/openid-connect/token",
+        "MCP_OAUTH_CLIENT_ID": "opensearch-mcp",
+        "OPENSEARCH_URL": "https://opensearch.example.com"
+      }
+    }
+  }
+}
+```
+
+In MCP Inspector, choose the STDIO transport with the same command, arguments and environment variables. To log out, delete the token file. The file records which token endpoint, client ID and OpenSearch audience its tokens belong to; a server with another configuration ignores it and logs in again, which replaces it, so give servers for different providers or clusters their own `MCP_OAUTH_TOKEN_FILE`. The redirect URI must use a loopback IP address (`127.0.0.1` or `[::1]`), not `localhost` (RFC 8252, section 8.3). Port 9900 (the redirect URI's port) must be free while a login is pending, so stop a streaming server using it first.
+
+If your provider requires a confidential client, also set `MCP_OAUTH_CLIENT_SECRET`. To exchange the login token for a separate OpenSearch token (RFC 8693, as in the streaming mode above) instead of sending it as is, set `MCP_OAUTH_OPENSEARCH_AUDIENCE` and `MCP_OAUTH_CLIENT_SECRET`; the client then also needs token exchange allowed and its own client ID in the login token's audience.
+
+With the login on, every OpenSearch tool call uses the user's token: `OPENSEARCH_USERNAME`, `OPENSEARCH_PASSWORD` and the AWS credential variables are ignored, and the server logs a warning at startup if they are set. The version check at startup, which decides the version-gated tools, runs before any login, with those variables or without credentials; if that identity cannot read the cluster version, version gating is skipped and every tool that passes the other filters is listed.
+
+In the example, `set -a; source examples/oauth-keycloak/.env.example; set +a; python examples/oauth-keycloak/smoke.py --login` starts the stdio server itself with `opensearch-mcp-stdio` and logs `alice` and `bob` in headlessly. If you started the stack before this client existed, recreate it (`docker compose ... down`, then `up`) so Keycloak re-imports the realm.
+
 #### IAM Role Authentication
 ```bash
 export OPENSEARCH_URL="<your_opensearch_domain_url>"
@@ -711,18 +764,22 @@ If the port is omitted, this server inserts the usual HTTP(S) default so traffic
 | `OPENSEARCH_HEADER_AUTH` | No | `''` | Set to `"true"` to enable header-based authentication (headers take priority over env vars) |
 | `OPENSEARCH_TIMEOUT` | No | `''` | Connection timeout in seconds for OpenSearch operations |
 | `OPENSEARCH_QUERY_TIMEOUT` | No | `''` | Server-side query timeout passed as `cancel_after_time_interval` to search requests (e.g., `"10s"`). Cancels long-running queries after the specified duration. |
-| `MCP_OAUTH_ENABLED` | No | `''` | Set to `"true"` to require OAuth bearer tokens on streaming MCP endpoints |
+| `MCP_OAUTH_ENABLED` | No | `''` | Set to `"true"` to require OAuth bearer tokens on streaming MCP endpoints, or to turn on the browser login over stdio |
 | `MCP_OAUTH_ISSUER_URL` | Required when OAuth is enabled | `''` | OAuth/OIDC issuer URL that issues tokens for this MCP resource |
 | `MCP_OAUTH_RESOURCE_URL` | Required when OAuth is enabled | `''` | External MCP URL used for resource metadata and the default token audience |
 | `MCP_OAUTH_JWKS_URL` | Required when OAuth is enabled | `''` | Explicit JWKS endpoint used to verify bearer token signatures |
 | `MCP_OAUTH_TOKEN_URL` | Required when OAuth is enabled | `''` | RFC 8693 token exchange endpoint |
-| `MCP_OAUTH_CLIENT_ID` | Required when OAuth is enabled | `''` | Confidential client authorized to exchange tokens |
-| `MCP_OAUTH_CLIENT_SECRET` | Required when OAuth is enabled | `''` | Client secret for `client_secret_basic` authentication |
-| `MCP_OAUTH_OPENSEARCH_AUDIENCE` | Required when OAuth is enabled | `''` | Downstream token audience; must differ from the MCP audience |
+| `MCP_OAUTH_CLIENT_ID` | Required when OAuth is enabled | `''` | Confidential client authorized to exchange tokens (stdio: the login client, usually public) |
+| `MCP_OAUTH_CLIENT_SECRET` | Required when OAuth is enabled (stdio: only with a confidential client or the exchange) | `''` | Client secret for `client_secret_basic` authentication |
+| `MCP_OAUTH_OPENSEARCH_AUDIENCE` | Required when OAuth is enabled (stdio: optional, turns on the exchange) | `''` | Downstream token audience; must differ from the MCP audience |
 | `MCP_OAUTH_OPENSEARCH_SCOPES` | No | `''` | Optional space-separated scopes requested during exchange |
 | `MCP_OAUTH_REQUIRED_SCOPES` | No | `''` | Space- or comma-separated scopes required for MCP access |
 | `MCP_OAUTH_AUDIENCE` | No | `MCP_OAUTH_RESOURCE_URL` | Required token audience; override only with an audience identifying this MCP server |
 | `MCP_OAUTH_ALGORITHMS` | No | `RS256` | Space- or comma-separated allowlist of asymmetric JWT signing algorithms |
+| `MCP_OAUTH_AUTHORIZATION_URL` | Required for the stdio browser login | `''` | Provider authorization endpoint |
+| `MCP_OAUTH_REDIRECT_URI` | No (stdio) | `http://127.0.0.1:9900/oauth/callback` | `http` redirect URI on a loopback IP address (`127.0.0.1` or `[::1]`, not `localhost`) with an explicit port; the login listens on it, and it must be registered at the provider |
+| `MCP_OAUTH_LOGIN_SCOPES` | No (stdio) | `openid` | Scopes requested at login. Some providers return a refresh token only with `offline_access` |
+| `MCP_OAUTH_TOKEN_FILE` | No (stdio) | `~/.opensearch-mcp/oauth-login.json` | File holding the provider tokens, mode `0600`. A folder the server creates for it is `0700`; an existing folder is left as it is, with a warning at startup if other users can open it. On Windows the file inherits the folder's permissions, so keep it under your user profile. Delete the file to log out |
 
 ### SSL & Security Variables
 

@@ -27,7 +27,7 @@ from mcp_server_opensearch.global_state import get_mode, get_profile
 from opensearchpy import AsyncOpenSearch, AWSV4SignerAsyncAuth
 from starlette.requests import Request
 from tools.tool_params import baseToolArgs
-from typing import Any, AsyncIterator, Dict, Optional
+from typing import Any, AsyncIterator, Callable, Dict, Optional
 from urllib.parse import ParseResult, urlparse, urlunparse
 
 
@@ -135,7 +135,14 @@ def initialize_client(args: baseToolArgs) -> AsyncOpenSearch:
             app = request.scope.get('app')
             oauth_config = getattr(getattr(app, 'state', None), 'oauth_config', None)
             if oauth_config and oauth_config.enabled:
-                return _initialize_oauth_client(args, request, oauth_config)
+                return _initialize_oauth_client(
+                    args, lambda: _http_subject_token(request, oauth_config), oauth_config.exchange
+                )
+        from mcp_server_opensearch.oauth_login import get_browser_login
+
+        login = get_browser_login()
+        if login is not None:
+            return _initialize_oauth_client(args, login.subject_token, login.config.exchange)
         mode = get_mode()
         logger.info(f'Initializing OpenSearch client in {mode} mode')
 
@@ -173,17 +180,31 @@ def initialize_client(args: baseToolArgs) -> AsyncOpenSearch:
         raise ConfigurationError(f'Failed to initialize OpenSearch client: {e}')
 
 
-def _initialize_oauth_client(args: baseToolArgs, request: Request, config) -> AsyncOpenSearch:
-    """Use only an exchanged user token and an operator-configured destination."""
+def _http_subject_token(request: Request, config) -> str:
+    """Return the verified MCP bearer token of an authenticated HTTP request."""
     from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+
+    user = request.scope.get('user')
+    if not isinstance(user, AuthenticatedUser) or config.exchange is None:
+        raise AuthenticationError('OAuth requires an authenticated user and token exchange')
+    return user.access_token.token
+
+
+def _initialize_oauth_client(
+    args: baseToolArgs, subject_token: Callable[[], str], exchange
+) -> AsyncOpenSearch:
+    """Use only an exchanged user token and an operator-configured destination.
+
+    subject_token is called only after the destination checks pass; a ValueError from it
+    (for example a browser login that has to happen first) becomes an AuthenticationError.
+    With no exchange configured (stdio browser login), the subject token is the user's
+    own OpenSearch token and is sent as is.
+    """
     from mcp_server_opensearch.oauth import validate_oauth_url
     from mcp_server_opensearch.server_instructions import CONNECTION_OVERRIDE_FIELDS
 
     if args and any(getattr(args, name, None) is not None for name in CONNECTION_OVERRIDE_FIELDS):
         raise ConfigurationError('OAuth mode does not allow per-call connection overrides')
-    user = request.scope.get('user')
-    if not isinstance(user, AuthenticatedUser) or config.exchange is None:
-        raise AuthenticationError('OAuth requires an authenticated user and token exchange')
     if get_mode() == 'multi':
         cluster = get_cluster(args.opensearch_cluster_name) if args else None
         if cluster is None:
@@ -201,7 +222,8 @@ def _initialize_oauth_client(args: baseToolArgs, request: Request, config) -> As
         )
     validate_oauth_url(cluster.opensearch_url, 'OpenSearch URL')
     try:
-        token = config.exchange.exchange(user.access_token.token)
+        subject = subject_token()
+        token = exchange.exchange(subject) if exchange else subject
     except ValueError as e:
         raise AuthenticationError(str(e)) from None
     return _create_opensearch_client(
