@@ -6,7 +6,7 @@ import logging
 from .tool_logging import log_tool_error
 from .tool_params import baseToolArgs
 from .utils import format_json
-from pydantic import Field
+from pydantic import ConfigDict, Field
 from typing import Any, Dict, Optional
 from urllib.parse import urlencode
 
@@ -35,8 +35,8 @@ class GenericOpenSearchApiArgs(baseToolArgs):
         default=None, description='Additional HTTP headers to include in the request'
     )
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             'examples': [
                 {'path': '/_search', 'method': 'GET', 'query_params': {'size': 10, 'from': 0}},
                 {
@@ -57,6 +57,7 @@ class GenericOpenSearchApiArgs(baseToolArgs):
                 {'path': '/_cluster/health', 'method': 'GET'},
             ]
         }
+    )
 
 
 async def generic_opensearch_api_tool(args: GenericOpenSearchApiArgs) -> list[dict]:
