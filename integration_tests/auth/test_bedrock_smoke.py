@@ -9,6 +9,7 @@ federation path works from CI: it exchanges the job's OIDC token for temporary
 role credentials and issues a one-word Converse request.
 """
 
+import base64
 import json
 import os
 import urllib.request
@@ -34,10 +35,22 @@ def _oidc_token():
         return json.load(response)["value"]
 
 
+def _token_claims(token):
+    payload = token.split(".")[1]
+    payload += "=" * (-len(payload) % 4)
+    return json.loads(base64.urlsafe_b64decode(payload))
+
+
 def _role_arn(sts_client):
     account = sts_client.get_caller_identity()["Account"]
     repo = os.environ.get("GITHUB_REPOSITORY", "opensearch-project/opensearch-mcp-server-py")
     return "arn:aws:iam::{}:role/{}-{}".format(account, repo.split("/")[-1], ROLE_SUFFIX)
+
+
+def test_oidc_token_subject_claim():
+    token = _oidc_token()
+    claims = _token_claims(token)
+    assert claims["sub"] == "repo:opensearch-project/opensearch-mcp-server-py:pull_request"
 
 
 def test_bedrock_converse_via_oidc():
