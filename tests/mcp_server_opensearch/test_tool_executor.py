@@ -3,9 +3,14 @@
 
 import logging
 import pytest
-from mcp.types import CallToolResult, TextContent
+from contextlib import asynccontextmanager
+from mcp.types import Annotations, CallToolResult, TextContent
 from mcp_server_opensearch.client_context import client_name_var
 from mcp_server_opensearch.tool_executor import _build_call_tool_result, execute_tool
+from tools.tool_generator import generate_tool_from_group
+from tools.tool_logging import log_tool_error
+from tools.tool_params import SearchIndexArgs
+from tools.tools import search_index_tool
 from unittest.mock import AsyncMock, Mock, patch
 
 
@@ -19,9 +24,24 @@ class TestBuildCallToolResult:
         assert result.content[0].text == 'hello'
 
     def test_text_content_instance_passed_through(self):
-        item = TextContent(type='text', text='direct')
+        item = TextContent(type='text', text='direct 中文 😀')
         result = _build_call_tool_result([item], is_error=False)
         assert result.content[0] is item
+
+    def test_exception_text_preserves_content_metadata_and_error_status(self):
+        item = TextContent(
+            type='text',
+            text=str(ValueError('invalid text: café \udcff')),
+            annotations=Annotations(audience=['assistant']),
+        )
+
+        result = _build_call_tool_result([item], is_error=True)
+
+        assert result.is_error is True
+        assert result.content[0].text == r'invalid text: café \udcff'
+        assert result.content[0].annotations == item.annotations
+        assert item.text == 'invalid text: café \udcff'
+        assert CallToolResult.model_validate_json(result.model_dump_json()) == result
 
     def test_is_error_true_propagates(self):
         result = _build_call_tool_result([{'type': 'text', 'text': 'boom'}], is_error=True)
@@ -77,6 +97,67 @@ class TestExecuteTool:
         # args (a bare Mock) don't read as a serverless connection.
         with patch('opensearch.client.is_serverless_connection', return_value=False):
             yield
+
+    @pytest.mark.asyncio
+    async def test_search_csv_result_escapes_non_utf8_text(self):
+        args = SearchIndexArgs(
+            opensearch_cluster_name='fixture', index='fixture', query_dsl={}, format='csv'
+        )
+        tools = make_enabled_tools('SearchIndexTool')
+        tools['SearchIndexTool']['function'] = search_index_tool
+        response = {'hits': {'hits': [{'_source': {'message': '中文 😀 \udcff'}}]}}
+
+        with (
+            patch('tools.tool_params.validate_args_for_mode', return_value=args),
+            patch('tools.tools.check_tool_compatibility', new_callable=AsyncMock),
+            patch('tools.tools.search_index', new_callable=AsyncMock, return_value=response),
+        ):
+            result = await execute_tool('SearchIndexTool', {}, tools)
+
+        assert result.is_error is False
+        assert 'CSV format' in result.content[0].text
+        assert r'中文 😀 \udcff' in result.content[0].text
+        assert CallToolResult.model_validate_json(result.model_dump_json()) == result
+
+    @pytest.mark.asyncio
+    async def test_generated_tool_string_result_escapes_non_utf8_text(self):
+        generated = generate_tool_from_group(
+            'Fixture',
+            [{'path': '/_count', 'method': 'get', 'details': {'x-operation-group': 'count'}}],
+        )
+        args = generated['args_model'](opensearch_cluster_name='fixture')
+        client = Mock()
+        client.transport.perform_request = AsyncMock(return_value='café 😀 \udcff')
+
+        @asynccontextmanager
+        async def fixture_client(_args):
+            yield client
+
+        with (
+            patch('tools.tool_params.validate_args_for_mode', return_value=args),
+            patch('opensearch.client.get_opensearch_client', fixture_client),
+            patch('tools.tool_generator.check_tool_compatibility', new_callable=AsyncMock),
+        ):
+            result = await execute_tool(generated['display_name'], {}, {'FixtureTool': generated})
+
+        client.transport.perform_request.assert_awaited_once()
+        assert result.is_error is False
+        assert result.content[0].text == r'café 😀 \udcff'
+        assert CallToolResult.model_validate_json(result.model_dump_json()) == result
+
+    @pytest.mark.asyncio
+    async def test_tool_error_dict_escapes_non_utf8_text(self):
+        async def tool_error(_args):
+            return log_tool_error('FixtureTool', ValueError('invalid text: 中文 \udcff'))
+
+        tools = make_enabled_tools('FixtureTool')
+        tools['FixtureTool']['function'] = tool_error
+        with patch('tools.tool_params.validate_args_for_mode', return_value=Mock()):
+            result = await execute_tool('FixtureTool', {}, tools)
+
+        assert result.is_error is True
+        assert result.content[0].text == r'Error: invalid text: 中文 \udcff'
+        assert CallToolResult.model_validate_json(result.model_dump_json()) == result
 
     @pytest.mark.asyncio
     @patch('tools.tool_params.validate_args_for_mode')
