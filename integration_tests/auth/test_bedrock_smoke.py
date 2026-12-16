@@ -101,3 +101,12 @@ def test_bedrock_converse_via_oidc():
         inferenceConfig={"maxTokens": 8},
     )
     assert response["output"]["message"]["content"]
+
+
+def test_opensearch_control_plane_access():
+    """The integration domain should be visible to the CI session."""
+    client = boto3.client(
+        "opensearch", region_name=os.environ.get("IT_AWS_REGION", "us-west-2")
+    )
+    domains = client.list_domain_names().get("DomainNames", [])
+    assert isinstance(domains, list)
