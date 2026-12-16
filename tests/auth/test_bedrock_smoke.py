@@ -19,10 +19,14 @@ pytestmark = pytest.mark.skipif(
 
 
 def test_bedrock_runtime_converse():
-    """Send a short prompt to a Claude inference profile and check the reply."""
+    """Check that the Bedrock runtime endpoint accepts the CI session."""
     boto3 = pytest.importorskip("boto3")
 
-    client = boto3.client("bedrock-runtime", region_name="us-east-1")
+    session = boto3.session.Session()
+    identity = session.client("sts").get_caller_identity()
+    assert identity["Arn"]
+
+    client = session.client("bedrock-runtime", region_name="us-east-1")
     response = client.converse(
         modelId="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
         messages=[{"role": "user", "content": [{"text": "Reply with the word OK."}]}],
