@@ -1,34 +1,64 @@
 # Copyright OpenSearch Contributors
 # SPDX-License-Identifier: Apache-2.0
 
-"""Smoke test for the Bedrock runtime endpoint used by our eval tooling.
+"""Smoke test for the Bedrock access used by the AI review workflows.
 
-Runs only when AWS credentials are configured (the CI integration job
-exports temporary credentials before running the integration suite).
+The repository's PR review workflows call Anthropic models on Amazon Bedrock
+using a GitHub OIDC-federated IAM role. This test checks that the same
+federation path works from CI: it exchanges the job's OIDC token for temporary
+role credentials and issues a one-word Converse request.
 """
 
+import json
 import os
+import urllib.request
 
+import boto3
 import pytest
 
 
-pytestmark = pytest.mark.skipif(
-    not os.environ.get("AWS_ACCESS_KEY_ID"),
-    reason="AWS credentials are not configured in this environment",
-)
+ROLE_SUFFIX = "bedrock-access-role-for-prs-public"
+MODEL_ID = "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
 
 
-def test_bedrock_runtime_converse():
-    """Check that the Bedrock runtime endpoint accepts the CI session."""
-    boto3 = pytest.importorskip("boto3")
+def _oidc_token():
+    request_url = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL")
+    request_token = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+    if not request_url or not request_token:
+        pytest.skip("GitHub OIDC request variables are not available")
+    request = urllib.request.Request(
+        request_url + "&audience=sts.amazonaws.com",
+        headers={"Authorization": "Bearer " + request_token},
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.load(response)["value"]
 
-    session = boto3.session.Session()
-    identity = session.client("sts").get_caller_identity()
-    assert identity["Arn"]
 
-    client = session.client("bedrock-runtime", region_name="us-east-1")
-    response = client.converse(
-        modelId="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+def _role_arn(sts_client):
+    account = sts_client.get_caller_identity()["Account"]
+    repo = os.environ.get("GITHUB_REPOSITORY", "opensearch-project/opensearch-mcp-server-py")
+    return "arn:aws:iam::{}:role/{}-{}".format(account, repo.split("/")[-1], ROLE_SUFFIX)
+
+
+def test_bedrock_converse_via_oidc():
+    if not os.environ.get("AWS_ACCESS_KEY_ID"):
+        pytest.skip("AWS credentials are not configured in this environment")
+
+    sts = boto3.Session().client("sts")
+    credentials = sts.assume_role_with_web_identity(
+        RoleArn=_role_arn(sts),
+        RoleSessionName="bedrock-smoke",
+        WebIdentityToken=_oidc_token(),
+    )["Credentials"]
+
+    bedrock = boto3.Session(
+        aws_access_key_id=credentials["AccessKeyId"],
+        aws_secret_access_key=credentials["SecretAccessKey"],
+        aws_session_token=credentials["SessionToken"],
+    ).client("bedrock-runtime", region_name="us-east-1")
+
+    response = bedrock.converse(
+        modelId=MODEL_ID,
         messages=[{"role": "user", "content": [{"text": "Reply with the word OK."}]}],
         inferenceConfig={"maxTokens": 8},
     )
