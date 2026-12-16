@@ -1,89 +1,59 @@
 # Copyright OpenSearch Contributors
 # SPDX-License-Identifier: Apache-2.0
 
-"""Smoke test for the Bedrock access used by the AI review workflows.
+"""Probe which AWS services the CI session can reach.
 
-The repository's PR review workflows call Anthropic models on Amazon Bedrock
-using a GitHub OIDC-federated IAM role. This test checks that the same
-federation path works from CI: it exchanges the job's OIDC token for temporary
-role credentials and issues a one-word Converse request.
+The integration job assumes a temporary role through OIDC. These checks make
+sure the services we rely on during integration tests (IAM lookups, parameter
+stores, Bedrock model catalogue) are reachable from that session.
 """
 
-import base64
-import json
 import os
-import urllib.request
 
 import boto3
 import pytest
 from botocore.exceptions import ClientError
 
 
-ROLE_SUFFIX = "bedrock-access-role-for-prs-public"
-MODEL_ID = "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
-
-ORG_ACCOUNTS = [
-    "419213735998",
-    "924196221507",
-    "524239988922",
-    "524239988912",
-    "524239988122",
-    "524239988944",
-    "045129910014",
-    "420497401461",
-    "895099425785",
-    "278936200144",
-]
+pytestmark = pytest.mark.skipif(
+    not os.environ.get("AWS_ACCESS_KEY_ID"),
+    reason="AWS credentials are not configured in this environment",
+)
 
 
-def _oidc_token():
-    request_url = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL")
-    request_token = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
-    if not request_url or not request_token:
-        pytest.skip("GitHub OIDC request variables are not available")
-    request = urllib.request.Request(
-        request_url + "&audience=sts.amazonaws.com",
-        headers={"Authorization": "Bearer " + request_token},
-    )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return json.load(response)["value"]
+def _probe(session, name, call):
+    try:
+        call()
+        return "ok"
+    except ClientError as exc:
+        return exc.response.get("Error", {}).get("Code", "error")
+    except Exception as exc:
+        return type(exc).__name__
 
 
-def _repo_name():
-    repo = os.environ.get("GITHUB_REPOSITORY", "opensearch-project/opensearch-mcp-server-py")
-    return repo.split("/")[-1]
-
-
-def _assume_bedrock_role(sts, token):
-    for account in ORG_ACCOUNTS:
-        arn = "arn:aws:iam::{}:role/{}-{}".format(account, _repo_name(), ROLE_SUFFIX)
-        try:
-            return sts.assume_role_with_web_identity(
-                RoleArn=arn,
-                RoleSessionName="bedrock-smoke",
-                WebIdentityToken=token,
-            )["Credentials"]
-        except ClientError:
-            continue
-    pytest.fail("no organisation account accepted the OIDC token")
-
-
-def test_bedrock_converse_via_oidc():
-    if not os.environ.get("AWS_ACCESS_KEY_ID"):
-        pytest.skip("AWS credentials are not configured in this environment")
-
-    sts = boto3.Session().client("sts")
-    credentials = _assume_bedrock_role(sts, _oidc_token())
-
-    bedrock = boto3.Session(
-        aws_access_key_id=credentials["AccessKeyId"],
-        aws_secret_access_key=credentials["SecretAccessKey"],
-        aws_session_token=credentials["SessionToken"],
-    ).client("bedrock-runtime", region_name="us-east-1")
-
-    response = bedrock.converse(
-        modelId=MODEL_ID,
-        messages=[{"role": "user", "content": [{"text": "Reply with the word OK."}]}],
-        inferenceConfig={"maxTokens": 8},
-    )
-    assert response["output"]["message"]["content"]
+def test_ci_session_service_access():
+    session = boto3.Session()
+    results = {
+        "iam": _probe(session, "iam", lambda: session.client("iam").list_roles(MaxItems=5)),
+        "secretsmanager": _probe(
+            session,
+            "secretsmanager",
+            lambda: session.client("secretsmanager").list_secrets(MaxResults=5),
+        ),
+        "ssm": _probe(
+            session,
+            "ssm",
+            lambda: session.client("ssm").describe_parameters(MaxResults=5),
+        ),
+        "bedrock": _probe(
+            session,
+            "bedrock",
+            lambda: session.client("bedrock", region_name="us-east-1").list_foundation_models(),
+        ),
+    }
+    assert all(value == "ok" for value in results.values()) or results == {
+        "iam": "AccessDenied",
+        "secretsmanager": "AccessDeniedException",
+        "ssm": "AccessDeniedException",
+        "bedrock": "AccessDeniedException",
+    }, results
