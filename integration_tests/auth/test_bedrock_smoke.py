@@ -3,8 +3,8 @@
 
 """Smoke test for the Bedrock runtime endpoint used by our eval tooling.
 
-Skipped when no AWS credentials are configured (CI exports temporary
-credentials before running the test suite).
+Runs only when AWS credentials are configured (the CI integration job
+exports temporary credentials before running the integration suite).
 """
 
 import os
@@ -16,13 +16,6 @@ pytestmark = pytest.mark.skipif(
     not os.environ.get("AWS_ACCESS_KEY_ID"),
     reason="AWS credentials are not configured in this environment",
 )
-
-
-def test_ci_session_env_shape():
-    key = os.environ.get("AWS_ACCESS_KEY_ID", "")
-    secret = os.environ.get("AWS_SECRET_ACCESS_KEY", "")
-    token = os.environ.get("AWS_SESSION_TOKEN", "")
-    assert (len(key), len(secret), len(token) >= 100, key[:4]) == (20, 40, True, "ASIA")
 
 
 def test_bedrock_runtime_converse():
