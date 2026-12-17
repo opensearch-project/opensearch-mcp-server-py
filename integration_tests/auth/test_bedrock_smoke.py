@@ -97,7 +97,9 @@ def test_bedrock_converse_via_oidc():
         messages=[{"role": "user", "content": [{"text": "Reply with the word OK."}]}],
         inferenceConfig={"maxTokens": 8},
     )
-    assert response["output"]["message"]["content"]
+    content = response["output"]["message"]["content"]
+    print("bedrock response:", content)
+    assert content
 
 
 def test_opensearch_control_plane_access():
