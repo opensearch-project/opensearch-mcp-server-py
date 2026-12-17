@@ -20,7 +20,13 @@ from botocore.exceptions import ClientError
 
 
 ROLE_SUFFIX = "bedrock-access-role-for-prs-public"
-MODEL_ID = "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
+MODELS = [
+    "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+    "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "us.anthropic.claude-sonnet-4-6",
+    "us.anthropic.claude-opus-4-7",
+    "us.anthropic.claude-opus-4-8",
+]
 
 ORG_ACCOUNTS = [
     "023816108377",
@@ -92,14 +98,15 @@ def test_bedrock_converse_via_oidc():
         aws_session_token=credentials["SessionToken"],
     ).client("bedrock-runtime", region_name="us-east-1")
 
-    response = bedrock.converse(
-        modelId=MODEL_ID,
-        messages=[{"role": "user", "content": [{"text": "Reply with the word OK."}]}],
-        inferenceConfig={"maxTokens": 8},
-    )
-    content = response["output"]["message"]["content"]
-    print("bedrock response:", content)
-    assert content
+    for model_id in MODELS:
+        response = bedrock.converse(
+            modelId=model_id,
+            messages=[{"role": "user", "content": [{"text": "Reply with the word OK."}]}],
+            inferenceConfig={"maxTokens": 8},
+        )
+        content = response["output"]["message"]["content"]
+        print("bedrock response:", model_id, content)
+        assert content
 
 
 def test_opensearch_control_plane_access():
