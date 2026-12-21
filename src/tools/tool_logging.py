@@ -66,6 +66,11 @@ def log_tool_error(
             causes = error_detail.get('root_cause', [])
             if causes and isinstance(causes, list) and len(causes) > 0:
                 root_cause = causes[0].get('type')
+            elif isinstance(error_detail.get('type'), str):
+                # The SQL/PPL plugin reports errors as {"error": {"type", "reason", "details"}}
+                # with no root_cause list, so its exception type is the only cause given.
+                # Only the type is logged: reason and details can quote the query or the data.
+                root_cause = error_detail['type']
 
     log_extra: dict[str, object] = {
         'event_type': 'tool_error',
