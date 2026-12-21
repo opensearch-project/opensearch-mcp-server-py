@@ -12,6 +12,7 @@
 - [Running the Server](#running-the-server)
 - [Tool Filter](#tool-filter)
 - [Tool Customization](#tool-customization)
+- [MCP Apps (experimental)](#mcp-apps-experimental)
 - [Agent Memory](MEMORY.md)
 - [Structured Logging](#structured-logging)
 - [LangChain Integration](#langchain-integration)
@@ -761,6 +762,12 @@ If the port is omitted, this server inserts the usual HTTP(S) default so traffic
 |----------|----------|---------|-------------|
 | `OPENSEARCH_MEMORY_CONTAINER_ID` | No | `''` | Memory container ID for agentic memory tools. When set, `memory_container_id` is pre-filled in all tool calls. Enable the tools via the `agentic_memory` category. See [Agentic Memory Tools](MEMORY.md#agentic-memory-tools) for setup. Config file `agentic_memory.memory_container_id` takes precedence over this variable. |
 
+### MCP Apps Variables
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `OPENSEARCH_MCP_APPS_ENABLED` | No | `"false"` | Experimental. When `"true"`, turns on MCP Apps support for clients that support the extension. No views ship yet. See [MCP Apps (experimental)](#mcp-apps-experimental). |
+
 ### Logging & Monitoring Variables
 
 | Variable | Required | Default | Description |
@@ -967,6 +974,14 @@ Configuration file settings have higher priority than runtime parameters. If bot
 - Only existing tools can be customized; new tools cannot be created
 - Changes take effect immediately when the server starts
 - Invalid tool names or properties will throw an error
+
+## MCP Apps (experimental)
+
+[MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) (`io.modelcontextprotocol/ui`) lets a host render an interactive HTML view next to a tool result. `OPENSEARCH_MCP_APPS_ENABLED=true` turns on the server support for it. The feature is off by default.
+
+This release ships the server core only. Views arrive in later releases, and no tool is bound to one yet, so turning the flag on changes nothing: the server advertises neither the UI extension nor a resources capability, and every client gets the same handshake, tools, instructions and results as with the flag off.
+
+Once a view is bound, the server serves it only to clients that advertise the UI extension or whose capabilities are unknown (stateless streamable HTTP before protocol 2026-07-28). Clients that declare capabilities without the UI extension keep the flag-off behaviour. The model still receives the same text result, `GenericOpenSearchApiTool` is never callable from a view, and calls a view makes go through the same tool filters, `allow_write` setting, credentials and cluster as the assistant's calls.
 
 ## Response Size Limiting
 

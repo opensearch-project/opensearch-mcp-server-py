@@ -7,7 +7,7 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp_server_opensearch.clusters_information import load_clusters_from_yaml
 from mcp_server_opensearch.global_state import set_config_file_path, set_mode, set_profile
-from mcp_server_opensearch.mcp_handlers import build_handlers
+from mcp_server_opensearch.mcp_handlers import build_handlers, configure_apps
 from mcp_server_opensearch.server_instructions import get_server_instructions
 from tools.config import apply_custom_tool_config
 from tools.tool_filter import get_tools
@@ -56,6 +56,7 @@ async def serve(
         instructions=get_server_instructions(),
         **build_handlers(enabled_tools),
     )
+    configure_apps(server, enabled_tools)
 
     # Start stdio-based MCP server
     from mcp_server_opensearch.logging_config import start_memory_monitor

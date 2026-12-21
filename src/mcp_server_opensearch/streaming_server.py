@@ -15,7 +15,7 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp_server_opensearch.client_context import ClientNameMiddleware
 from mcp_server_opensearch.clusters_information import load_clusters_from_yaml
 from mcp_server_opensearch.global_state import set_config_file_path, set_mode, set_profile
-from mcp_server_opensearch.mcp_handlers import build_handlers
+from mcp_server_opensearch.mcp_handlers import build_handlers, configure_apps
 from mcp_server_opensearch.oauth import (
     JwtTokenVerifier,
     OAuthConfig,
@@ -82,6 +82,7 @@ async def create_mcp_server(
             require_http_request=bool(oauth_config and oauth_config.enabled),
         ),
     )
+    configure_apps(server, enabled_tools)
 
     return server
 
