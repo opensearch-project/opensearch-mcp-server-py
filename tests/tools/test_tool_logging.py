@@ -143,3 +143,83 @@ class TestLogToolError:
         assert len(records) == 1
         assert not hasattr(records[0], 'status_code')
         assert records[0].exception_type == 'ValueError'
+
+    def test_extracts_error_type_from_ppl_error_without_root_cause(self, caplog):
+        """The SQL/PPL plugin's error has no root_cause list; its error.type is logged instead.
+
+        BufferedAsyncHttpConnection raises without a content type, so the body arrives as a
+        JSON string in exception.error and exception.info is None.
+        """
+        exc = Exception('ppl error')
+        exc.status_code = 500
+        exc.info = None
+        exc.error = (
+            '{"error":{"reason":"Invalid Query","details":"field [secret_field] not found",'
+            '"type":"SemanticCheckException"},"status":500}'
+        )
+
+        with caplog.at_level(logging.ERROR):
+            log_tool_error('PPLQueryTool', exc, 'executing PPL query')
+
+        records = [r for r in caplog.records if hasattr(r, 'root_cause')]
+        assert len(records) == 1
+        assert records[0].root_cause == 'SemanticCheckException'
+        assert records[0].status_code == 500
+
+    def test_ppl_error_reason_and_details_not_logged(self, caplog):
+        """The reason and details can quote the query or the data, so they stay out of the log."""
+        exc = Exception('ppl error')
+        exc.status_code = 500
+        exc.info = {
+            'error': {
+                'reason': 'reason-marker',
+                'details': 'details-marker',
+                'type': 'IllegalArgumentException',
+            },
+            'status': 500,
+        }
+
+        with caplog.at_level(logging.ERROR):
+            log_tool_error('PPLQueryTool', exc, 'executing PPL query')
+
+        records = [
+            r for r in caplog.records if hasattr(r, 'event_type') and r.event_type == 'tool_error'
+        ]
+        assert len(records) == 1
+        assert records[0].root_cause == 'IllegalArgumentException'
+        logged = records[0].getMessage() + str(vars(records[0]))
+        assert 'reason-marker' not in logged
+        assert 'details-marker' not in logged
+
+    def test_root_cause_list_takes_precedence_over_error_type(self, caplog):
+        """For a search error, the first root cause is kept, not the top-level error.type."""
+        exc = Exception('search error')
+        exc.status_code = 400
+        exc.info = {
+            'error': {
+                'root_cause': [{'type': 'query_shard_exception'}],
+                'type': 'search_phase_execution_exception',
+            }
+        }
+
+        with caplog.at_level(logging.ERROR):
+            log_tool_error('SearchIndexTool', exc, 'searching index')
+
+        records = [r for r in caplog.records if hasattr(r, 'root_cause')]
+        assert len(records) == 1
+        assert records[0].root_cause == 'query_shard_exception'
+
+    def test_non_string_error_type_is_ignored(self, caplog):
+        """An error.type that is not a string does not become the root cause."""
+        exc = Exception('odd error')
+        exc.status_code = 500
+        exc.info = {'error': {'type': {'nested': 'value'}}}
+
+        with caplog.at_level(logging.ERROR):
+            log_tool_error('PPLQueryTool', exc, 'executing PPL query')
+
+        records = [
+            r for r in caplog.records if hasattr(r, 'event_type') and r.event_type == 'tool_error'
+        ]
+        assert len(records) == 1
+        assert not hasattr(records[0], 'root_cause')
