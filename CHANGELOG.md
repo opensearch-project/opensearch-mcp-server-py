@@ -11,6 +11,7 @@ Inspired from [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 ### Changed
 - Apply tool filters (enabled/disabled categories, tools and regexes, and `allow_write`) in multi mode the same way as in single mode. **Breaking (multi mode):** with no filter configured, multi mode now enables only `core_tools` (plus `ListClustersTool`) instead of every tool; enable other categories with `OPENSEARCH_ENABLED_CATEGORIES` or `tool_filters.enabled_categories` ([#330](https://github.com/opensearch-project/opensearch-mcp-server-py/pull/330))
+- Serve `tools/list` and `tools/call` from one set of handlers shared by the stdio and streaming servers (`mcp_handlers.py`); responses are unchanged ([#XXX](https://github.com/opensearch-project/opensearch-mcp-server-py/pull/XXX))
 
 ### Fixed
 - Fix CVEs by requiring `httpx2>=2.12.0`, `httpcore2>=2.10.0`, `multidict>=6.9.1`, `opentelemetry-api>=1.45.2` and `pydantic>=2.14.2`, and sync the `uv.lock` ([#356](https://github.com/opensearch-project/opensearch-mcp-server-py/pull/356))
