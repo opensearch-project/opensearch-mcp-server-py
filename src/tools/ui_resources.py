@@ -84,17 +84,6 @@ def tool_ui_meta(tool_key: str, tool_info: dict) -> dict:
     return ui
 
 
-def _structured(kind: str, cluster: str, columns: list, rows: list, meta: dict) -> dict:
-    return {
-        'kind': kind,
-        'version': STRUCTURED_CONTENT_VERSION,
-        'cluster': cluster or '',
-        'columns': columns,
-        'rows': rows,
-        'meta': meta,
-    }
-
-
 def omitted_marker(kind: str, reason: str, size: int | None = None) -> dict:
     """Return the small payload that tells the view why the full result is not included."""
     marker: dict[str, Any] = {
@@ -105,37 +94,6 @@ def omitted_marker(kind: str, reason: str, size: int | None = None) -> dict:
     if size is not None:
         marker['bytes'] = size
     return marker
-
-
-# Largest integer a JSON number keeps exactly in a JavaScript view (Number.MAX_SAFE_INTEGER).
-MAX_SAFE_INTEGER = 2**53 - 1
-
-
-def _exact_integers(value: Any, path: str, paths: list[str]) -> Any:
-    """Return value with unsafe integers as decimal strings, adding each one's dotted path."""
-    if isinstance(value, int) and not isinstance(value, bool):
-        if abs(value) > MAX_SAFE_INTEGER:
-            if path not in paths:
-                paths.append(path)
-            return str(value)
-        return value
-    if isinstance(value, dict):
-        return {k: _exact_integers(v, f'{path}.{k}', paths) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_exact_integers(v, path, paths) for v in value]
-    return value
-
-
-def _exact_rows(columns: list, rows: list) -> tuple[list, list[str]]:
-    """Encode unsafe integers in rows; return the rows and the column paths that hold them."""
-    paths: list[str] = []
-    out = []
-    for row in rows:
-        if isinstance(row, list):
-            tail = row[len(columns) :]
-            row = [_exact_integers(v, str(c), paths) for c, v in zip(columns, row)] + tail
-        out.append(row)
-    return out, paths
 
 
 # Builder kind -> builder(raw tool response, parsed tool args) returning a payload or None.

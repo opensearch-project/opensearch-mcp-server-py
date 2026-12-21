@@ -981,7 +981,7 @@ Configuration file settings have higher priority than runtime parameters. If bot
 
 This release ships the server core only. Views arrive in later releases, and no tool is bound to one yet, so turning the flag on changes nothing: the server advertises neither the UI extension nor a resources capability, and every client gets the same handshake, tools, instructions and results as with the flag off.
 
-Once a view is bound, the server serves it only to clients that advertise the UI extension or whose capabilities are unknown (stateless streamable HTTP before protocol 2026-07-28). Clients that declare capabilities without the UI extension keep the flag-off behaviour. The model still receives the same text result, `GenericOpenSearchApiTool` is never callable from a view, and calls a view makes go through the same tool filters, `allow_write` setting, credentials and cluster as the assistant's calls.
+Once a view is bound, the server serves it only to clients that advertise the UI extension or whose capabilities are unknown (stateless streamable HTTP before protocol 2026-07-28). Clients that declare capabilities without the UI extension keep the flag-off behaviour. The model still receives the same text result, `GenericOpenSearchApiTool` is never offered to views, and calls a view makes go through the same tool filters, `allow_write` setting, credentials and cluster as the assistant's calls.
 
 ## Response Size Limiting
 

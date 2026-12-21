@@ -10,14 +10,16 @@ TEST_VIEW_HTML = '<!DOCTYPE html><html><head><title>Test rows</title></head><bod
 
 
 def _test_rows_builder(raw, args):
-    from tools.ui_resources import _exact_rows, _structured
-
     if not isinstance(raw, dict) or not isinstance(raw.get('rows'), list):
         return None
-    rows, exact = _exact_rows(raw['columns'], raw['rows'])
-    meta = {'integer_strings': exact} if exact else {}
-    cluster = getattr(args, 'opensearch_cluster_name', '') or ''
-    return _structured('test_rows', cluster, raw['columns'], rows, meta)
+    return {
+        'kind': 'test_rows',
+        'version': 1,
+        'cluster': getattr(args, 'opensearch_cluster_name', '') or '',
+        'columns': raw['columns'],
+        'rows': raw['rows'],
+        'meta': {},
+    }
 
 
 @pytest.fixture

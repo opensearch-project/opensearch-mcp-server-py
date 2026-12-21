@@ -5,12 +5,10 @@ import json
 import pytest
 from tools.tool_annotations import read_only_annotations, write_annotations
 from tools.ui_resources import (
-    MAX_SAFE_INTEGER,
     STRUCTURED_CONTENT_MAX_BYTES,
     STRUCTURED_CONTENT_MAX_COLUMNS,
     STRUCTURED_CONTENT_MAX_ROWS,
     UI_RESOURCES,
-    _exact_rows,
     apps_enabled,
     bound_resource_uris,
     cap_structured_content,
@@ -53,25 +51,6 @@ class TestFlag:
     def test_apps_disabled_by_default(self, monkeypatch):
         monkeypatch.delenv('OPENSEARCH_MCP_APPS_ENABLED', raising=False)
         assert apps_enabled() is False
-
-
-class TestExactIntegers:
-    def test_unsafe_integers_become_strings_with_their_paths(self):
-        big = MAX_SAFE_INTEGER + 2
-        rows, paths = _exact_rows(
-            ['a', 'b', 'c'],
-            [[big, {'id': -big, 'n': 1}, True], [1, {'id': 2}, [big]], 'not a row'],
-        )
-        assert rows == [
-            [str(big), {'id': str(-big), 'n': 1}, True],
-            [1, {'id': 2}, [str(big)]],
-            'not a row',
-        ]
-        assert paths == ['a', 'b.id', 'c']
-
-    def test_safe_integers_and_extra_cells_are_unchanged(self):
-        rows = [[MAX_SAFE_INTEGER, -MAX_SAFE_INTEGER, 1.5e300, 'extra']]
-        assert _exact_rows(['a', 'b', 'c'], rows) == (rows, [])
 
 
 class TestCaps:
@@ -220,8 +199,7 @@ class TestViewPayload:
         assert payload == {'kind': 'test_rows', 'version': 1, 'omitted': reason, 'tool': 'Rows'}
 
     def test_view_structured_content_builds_from_view_data(self, rows_view):
-        big = MAX_SAFE_INTEGER + 1
-        items = [{'type': 'text', 'text': 't', 'view_data': {'columns': ['n'], 'rows': [[big]]}}]
+        items = [{'type': 'text', 'text': 't', 'view_data': {'columns': ['n'], 'rows': [[7]]}}]
         args = SimpleNamespace(opensearch_cluster_name='c1')
         sc = view_structured_content(
             'RowsTool', _info(ui_app_callable=True), 'Rows', items, args, False
@@ -231,8 +209,8 @@ class TestViewPayload:
             'version': 1,
             'cluster': 'c1',
             'columns': ['n'],
-            'rows': [[str(big)]],
-            'meta': {'integer_strings': ['n']},
+            'rows': [[7]],
+            'meta': {},
             'tool': 'Rows',
             'refreshable': True,
         }
