@@ -6,7 +6,6 @@ import pytest
 
 
 TEST_VIEW_URI = 'ui://opensearch/test-rows'
-TEST_VIEW_HTML = '<!DOCTYPE html><html><head><title>Test rows</title></head><body></body></html>'
 
 
 def _test_rows_builder(raw, args):
@@ -24,9 +23,9 @@ def _test_rows_builder(raw, args):
 
 @pytest.fixture
 def rows_view(monkeypatch):
-    """Register a test-only MCP Apps view of kind test_rows.
+    """Register a test-only MCP Apps view of kind test_rows over the shared view runtime.
 
-    The server core ships no views of its own; this stands in for one so its tests do not
+    The server ships no views of its own yet; this stands in for one so its tests do not
     depend on a particular view.
     """
     from tools import ui_resources
@@ -36,13 +35,16 @@ def rows_view(monkeypatch):
         TEST_VIEW_URI,
         {
             'name': 'opensearch-test-rows',
+            'title': 'OpenSearch test rows',
             'description': 'Test view.',
-            'html': TEST_VIEW_HTML,
+            'scripts': ['common.js', 'table.js'],
             'clipboard': True,
         },
     )
     monkeypatch.setitem(ui_resources.VIEW_BUILDERS, 'test_rows', _test_rows_builder)
+    ui_resources.load_ui_html.cache_clear()
     yield TEST_VIEW_URI
+    ui_resources.load_ui_html.cache_clear()
 
 
 def pytest_addoption(parser):

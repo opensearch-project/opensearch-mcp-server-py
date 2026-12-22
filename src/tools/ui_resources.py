@@ -6,6 +6,8 @@
 import json
 import logging
 import os
+from functools import lru_cache
+from importlib import resources
 from typing import Any
 
 
@@ -25,7 +27,7 @@ OMITTED_ERROR = 'error'
 # Never app-callable, even if a view were bound to them: they can reach any API path.
 ALWAYS_MODEL_ONLY_TOOLS = frozenset({'GenericOpenSearchApiTool'})
 
-# View URI -> name, description, html and clipboard. Static per build: hosts may
+# View URI -> name, title, description, scripts and clipboard. Static per build: hosts may
 # prefetch and cache these, so no per-request data.
 UI_RESOURCES: dict[str, dict[str, Any]] = {}
 
@@ -52,9 +54,19 @@ def apps_for_unknown_clients() -> bool:
     return os.getenv(APPS_UNKNOWN_CLIENTS_ENV, '').strip().lower() == 'true'
 
 
+@lru_cache(maxsize=None)
 def load_ui_html(uri: str) -> str:
-    """Return the view's self-contained HTML document."""
-    return UI_RESOURCES[uri]['html']
+    """Assemble the packaged shell, shared CSS and the view's scripts into one HTML document."""
+    spec = UI_RESOURCES[uri]
+    ui = resources.files('tools.ui')
+    shell = ui.joinpath('shell.html').read_text(encoding='utf-8')
+    style = ui.joinpath('common.css').read_text(encoding='utf-8')
+    script = '\n'.join(ui.joinpath(name).read_text(encoding='utf-8') for name in spec['scripts'])
+    return (
+        shell.replace('{{title}}', spec['title'])
+        .replace('/*{{style}}*/', style)
+        .replace('/*{{script}}*/', script)
+    )
 
 
 def bound_resource_uris(enabled_tools: dict) -> list[str]:
@@ -109,8 +121,9 @@ def omitted_marker(kind: str, reason: str, size: int | None = None) -> dict:
 # Builder kind -> builder(view_data, parsed tool args) returning a payload dict or None.
 # A payload has 'kind' and 'version'; a table payload adds 'columns' (list[str]) and 'rows'
 # (list[list], one cell per column in column order). Tables in meta.aggregations use the same
-# shape. Rows of any other type (for example dicts) fail the caps with a ValueError, and the
-# view gets an unsupported_format marker.
+# shape. Any other shape (dict rows, non-string column names, rows with the wrong number of
+# cells) fails the caps with a ValueError, and the view gets an unsupported_format marker.
+# The shared view runtime (src/tools/ui/common.js) also reads 'cluster' (optional str).
 VIEW_BUILDERS: dict[str, Any] = {}
 
 
@@ -124,10 +137,18 @@ def _serialized_size(payload: Any) -> int:
 
 
 def _cap_table(columns: list, rows: list) -> tuple[list, list, bool]:
+    if not isinstance(columns, list) or not all(isinstance(c, str) for c in columns):
+        raise ValueError('view table columns must be a list of strings')
     bad = next((row for row in rows if not isinstance(row, list)), None)
     if bad is not None:
         raise ValueError(
             f'view table rows must be lists of cells in column order, got {type(bad).__name__}'
+        )
+    bad = next((row for row in rows if len(row) != len(columns)), None)
+    if bad is not None:
+        raise ValueError(
+            f'view table rows must have one cell per column: got {len(bad)} cells '
+            f'for {len(columns)} columns'
         )
     truncated = False
     if len(rows) > STRUCTURED_CONTENT_MAX_ROWS:

@@ -355,7 +355,20 @@ With `OPENSEARCH_MCP_APPS_ENABLED` on, a tool bound to a view (see [MCP Apps](US
 2. **Handler**: `_build_call_tool_result` (`tool_executor.py`) copies only `type` and `text` into the result content, so `view_data` never reaches the model or clients that do not get Apps.
 3. **Builder**: for clients that get Apps, `view_structured_content` (`ui_resources.py`) calls the `VIEW_BUILDERS` entry named by the tool's `ui_kind` with `view_data` and the parsed arguments. The builder returns the payload dict, or `None` when `view_data` has no shape the view can show.
 4. **Payload**: `kind`, `version` and the view's fields. A table has `columns` (`list[str]`) and `rows` (`list[list]`, one cell per column in column order); tables in `meta.aggregations` use the same shape. `finalize_view_payload` adds `tool` and, for app-callable tools, `refreshable`, then applies the caps: 500 rows and 100 columns per table, then 1 MiB of UTF-8 JSON, halving the largest table until it fits. Cut tables get `truncated` and the original `row_count` or `column_count`.
-5. **Markers**: instead of a payload, the view gets `{kind, version, omitted, tool}` (plus `refreshable` when set) with `omitted` set to `error` (the call failed), `unsupported_format` (no `view_data`, the builder returned `None` or raised, or rows are not lists) or `too_large` (still over 1 MiB, with `bytes`). A builder failure never fails the tool call.
+5. **Markers**: instead of a payload, the view gets `{kind, version, omitted, tool}` (plus `refreshable` when set) with `omitted` set to `error` (the call failed), `unsupported_format` (no `view_data`, the builder returned `None` or raised, or a table breaks the shape above: rows that are not lists, column names that are not strings, or a row whose cell count differs from the column count) or `too_large` (still over 1 MiB, with `bytes`). A builder failure never fails the tool call.
+
+## Adding an MCP Apps View
+
+MCP Apps views (see [MCP Apps](USER_GUIDE.md#mcp-apps-experimental)) are fixed templates in `src/tools/ui/`, filled from `structuredContent`. A view has four pieces:
+
+1. **Script**: `src/tools/ui/<view>.js`, which calls `startView({ name, icon, accepts, render })` and builds its DOM from the shared runtime: `common.js` (host bridge, header, notices, refresh, clipboard, model context) and `table.js` (table, filter chips, column stats, export). Set text with `textContent`; never use HTML sinks.
+   - `common.js` handles the envelope before `render`: a `version` other than 1, an `omitted` marker and a missing `structuredContent` each get a notice. `accepts(data)` only needs to check `kind`; the server has already validated and capped the payload.
+   - The runtime reads `tool`, `refreshable`, `cluster` (optional) and, for tables, `columns`, `rows`, `meta.truncated`, `meta.row_count` and `meta.column_count`. Refresh shows only when `refreshable` is set, the host proxies tool calls (`serverTools`) and the host sent the tool's arguments.
+2. **Resource**: an entry in `UI_RESOURCES` in `src/tools/ui_resources.py`: `ui://opensearch/<view>` mapped to its name, title, description and `scripts` (`common.js` first). `load_ui_html` inlines `shell.html`, `common.css` and the scripts into one document.
+3. **Builder**: a `VIEW_BUILDERS` entry that returns the payload described in [Passing Data to an MCP Apps View](#passing-data-to-an-mcp-apps-view).
+4. **Binding**: `ui_resource_uri`, `ui_kind` (the builder key) and, for read-only tools the view calls back, `ui_app_callable: True` on the tool's `TOOL_REGISTRY` entry.
+
+Add Python tests for the builder and the binding, and node tests in `tests/ui/` (run `npm ci --ignore-scripts --prefix tests/ui`, then `uv run pytest tests/ui`). List the view in `VIEWS` in `tests/ui/helpers.js` with the same scripts as its resource.
 
 ## Testing
 
