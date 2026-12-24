@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from mcp_server_opensearch.global_state import get_mode
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from typing import Any, Dict, Literal, Optional, Type, TypeVar
 from urllib.parse import urlsplit, urlunsplit
 
@@ -26,38 +26,45 @@ def _mask_url_credentials(url: str) -> str:
             return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
     except Exception:
         pass
-    return url
+    return '***'
+
+
+def _is_sensitive_key(key: str) -> bool:
+    k_lower = key.lower()
+    return (
+        k_lower
+        in {
+            'opensearch_password',
+            'aws_secret_access_key',
+            'aws_session_token',
+            'password',
+            'secret',
+            'token',
+            'api_key',
+            'apikey',
+        }
+        or 'password' in k_lower
+        or 'secret' in k_lower
+        or (('token' in k_lower or 'auth' in k_lower) and k_lower != 'opensearch_no_auth')
+    )
+
+
+def _mask_sensitive_value(value: Any, key: str = '') -> Any:
+    k_lower = key.lower()
+    if key and _is_sensitive_key(key):
+        return '***' if value is not None else None
+    if isinstance(value, str) and ('url' in k_lower or 'endpoint' in k_lower):
+        return _mask_url_credentials(value)
+    if isinstance(value, dict):
+        return _mask_sensitive_dict(value)
+    if isinstance(value, list):
+        return [_mask_sensitive_value(item) for item in value]
+    return value
 
 
 def _mask_sensitive_dict(data: Dict[str, Any]) -> Dict[str, Any]:
     """Mask credential fields in argument dictionaries for safe display in error messages."""
-    masked: Dict[str, Any] = {}
-    for k, v in data.items():
-        k_lower = k.lower()
-        if (
-            k_lower
-            in {
-                'opensearch_password',
-                'aws_secret_access_key',
-                'aws_session_token',
-                'password',
-                'secret',
-                'token',
-                'api_key',
-                'apikey',
-            }
-            or 'password' in k_lower
-            or 'secret' in k_lower
-            or (('token' in k_lower or 'auth' in k_lower) and k_lower != 'opensearch_no_auth')
-        ):
-            masked[k] = '***' if v is not None else None
-        elif isinstance(v, str) and ('url' in k_lower or 'endpoint' in k_lower):
-            masked[k] = _mask_url_credentials(v)
-        elif isinstance(v, dict):
-            masked[k] = _mask_sensitive_dict(v)
-        else:
-            masked[k] = v
-    return masked
+    return {k: _mask_sensitive_value(v, k) for k, v in data.items()}
 
 
 def validate_args_for_mode(args_dict: Dict[str, Any], args_model_class: Type[T]) -> T:
@@ -104,6 +111,19 @@ def validate_args_for_mode(args_dict: Dict[str, Any], args_model_class: Type[T])
                 error_msg += f'\n\nProvided: {_mask_sensitive_dict(args_dict)}'
 
             raise ValueError(error_msg) from e
+
+        if isinstance(e, ValidationError):
+            masked_errors = []
+            for err in e.errors():
+                loc = '.'.join(str(part) for part in err.get('loc', ()))
+                msg = err.get('msg', str(err))
+                if 'input' in err:
+                    last_key = str(err['loc'][-1]) if err.get('loc') else ''
+                    masked_input = _mask_sensitive_value(err['input'], last_key)
+                    masked_errors.append(f'{loc}: {msg} [input_value={masked_input!r}]')
+                else:
+                    masked_errors.append(f'{loc}: {msg}')
+            raise ValueError('; '.join(masked_errors)) from e
 
         raise e
 

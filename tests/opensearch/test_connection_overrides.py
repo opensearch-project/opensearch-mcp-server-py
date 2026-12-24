@@ -842,3 +842,34 @@ class TestConnectionOverrideValidation:
         assert "Missing required field: 'index'" in err_msg
         assert 'my-inline-pass' not in err_msg
         assert 'https://admin:***@localhost:9200' in err_msg
+
+    def test_validate_args_masks_malformed_url_and_lists_and_validation_errors(self):
+        """Malformed URLs, list-nested secrets, and non-missing ValidationErrors are masked."""
+        import pytest
+        from mcp_server_opensearch.global_state import set_mode
+        from tools.tool_params import (
+            GetIndexMappingArgs,
+            _mask_sensitive_dict,
+            validate_args_for_mode,
+        )
+
+        set_mode('multi')
+        masked = _mask_sensitive_dict({
+            'opensearch_url': 'https://admin:pw@[::1:9200',
+            'items': [{'password': 'nested-secret'}],
+        })
+        assert masked['opensearch_url'] == '***'
+        assert masked['items'] == [{'password': '***'}]
+
+        with pytest.raises(ValueError) as exc_info:
+            validate_args_for_mode(
+                {
+                    'opensearch_cluster_name': 'test-cluster',
+                    'index': 'my-index',
+                    'opensearch_password': ['secret-pw'],
+                },
+                GetIndexMappingArgs,
+            )
+        err_msg = str(exc_info.value)
+        assert 'secret-pw' not in err_msg
+        assert '***' in err_msg
