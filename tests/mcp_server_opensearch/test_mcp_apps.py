@@ -1,8 +1,12 @@
 # Copyright OpenSearch Contributors
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
 import logging
 import pytest
+import socket
+import uvicorn
+from contextlib import asynccontextmanager, nullcontext
 from mcp.client.client import Client
 from mcp.client.extension import advertise
 from mcp.server import Server
@@ -86,6 +90,16 @@ def apps_off(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def unknown_clients_default(monkeypatch):
+    monkeypatch.delenv('OPENSEARCH_MCP_APPS_UNKNOWN_CLIENTS', raising=False)
+
+
+@pytest.fixture
+def unknown_on(monkeypatch):
+    monkeypatch.setenv('OPENSEARCH_MCP_APPS_UNKNOWN_CLIENTS', 'true')
+
+
+@pytest.fixture(autouse=True)
 def single_mode(monkeypatch, rows_view):
     from mcp_server_opensearch import global_state
 
@@ -148,9 +162,32 @@ class TestHandshakeGate:
         ui = {'extensions': {EXTENSION_ID: {'mimeTypes': [APP_MIME_TYPE]}}}
         assert await self._run('initialize', {'capabilities': ui}) == self.RESULT
 
+    FLAG_OFF_CAPS = {'tools': {'listChanged': False}, 'extensions': {'other.example/ext': {}}}
+
     @pytest.mark.asyncio
-    async def test_discover_with_unknown_capabilities_unchanged(self):
-        assert await self._run('server/discover', {}) == self.RESULT
+    @pytest.mark.parametrize(
+        'method,params', [('initialize', {}), ('initialize', None), ('server/discover', {})]
+    )
+    async def test_unknown_capabilities_get_flag_off_by_default(self, method, params):
+        result = await self._run(method, params)
+        assert result['capabilities'] == self.FLAG_OFF_CAPS
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        'method,params', [('initialize', {}), ('initialize', None), ('server/discover', {})]
+    )
+    async def test_unknown_capabilities_unchanged_when_opted_in(self, unknown_on, method, params):
+        assert await self._run(method, params) == self.RESULT
+
+    @pytest.mark.asyncio
+    async def test_known_ui_discover_unchanged(self):
+        caps = ClientCapabilities(extensions={EXTENSION_ID: {'mimeTypes': [APP_MIME_TYPE]}})
+        assert await self._run('server/discover', {}, caps) == self.RESULT
+
+    @pytest.mark.asyncio
+    async def test_known_non_ui_initialize_ignores_opt_in(self, unknown_on):
+        result = await self._run('initialize', {'capabilities': {}})
+        assert result['capabilities'] == self.FLAG_OFF_CAPS
 
     @pytest.mark.asyncio
     async def test_discover_with_known_non_ui_capabilities_gets_flag_off(self):
@@ -482,24 +519,63 @@ class TestFlagOnUiClient:
 
 
 class TestFlagOnUnknownCapabilities:
-    """Stateless streamable HTTP: capabilities unknown, so Apps behave as on."""
+    """Capabilities unknown (stateless streamable HTTP before 2026-07-28): off unless opted in."""
 
     @pytest.mark.asyncio
-    async def test_tools_list_has_ui(self, apps_on):
+    async def test_default_matches_flag_off(self, apps_on):
+        handlers = build_handlers(_registry())
+        listed = (await handlers['on_list_tools'](UNKNOWN, None)).tools
+        assert [t.meta for t in listed] == [{'category': 'core_tools'}, {'category': 'core_tools'}]
+        params = SimpleNamespace(name='RowsTool', arguments={})
+        result = await handlers['on_call_tool'](UNKNOWN, params)
+        assert _wire(result) == {'content': [{'type': 'text', 'text': 'rows'}], 'isError': False}
+        for method in ('on_list_resources', 'on_read_resource'):
+            with pytest.raises(MCPError) as err:
+                await handlers[method](UNKNOWN, SimpleNamespace(uri=VIEW_URI))
+            assert err.value.error.code == METHOD_NOT_FOUND
+
+    @pytest.mark.asyncio
+    async def test_default_error_has_no_marker(self, apps_on):
+        handlers = build_handlers(_registry(), require_http_request=True)
+        params = SimpleNamespace(name='RowsTool', arguments={})
+        result = await handlers['on_call_tool'](UNKNOWN, params)
+        assert result.is_error and result.structured_content is None
+
+    @pytest.mark.asyncio
+    async def test_initialize_without_ui_then_stateless_requests(self, apps_on):
+        # The handshake and every later stateless request agree: no Apps.
+        tools = _registry()
+        server = _server(tools)
+        ctx = SimpleNamespace(
+            method='initialize', params={'capabilities': {}}, session=UNKNOWN.session
+        )
+        init = {'capabilities': server.get_capabilities().model_dump(by_alias=True)}
+        handshake = await _gate_handshake(ctx, AsyncMock(return_value=init))
+        assert EXTENSION_ID not in (handshake['capabilities'].get('extensions') or {})
+        assert 'resources' not in handshake['capabilities']
+        handlers = build_handlers(tools)
+        listed = (await handlers['on_list_tools'](UNKNOWN, None)).tools
+        assert all('ui' not in (t.meta or {}) for t in listed)
+        params = SimpleNamespace(name='RowsTool', arguments={})
+        result = await handlers['on_call_tool'](UNKNOWN, params)
+        assert result.structured_content is None
+
+    @pytest.mark.asyncio
+    async def test_opt_in_tools_list_has_ui(self, apps_on, unknown_on):
         handlers = build_handlers(_registry())
         listed = {t.name: t for t in (await handlers['on_list_tools'](UNKNOWN, None)).tools}
         assert listed['RowsTool'].meta['ui']['resourceUri'] == VIEW_URI
         assert listed['RowsTool'].input_schema == _registry()['RowsTool']['input_schema']
 
     @pytest.mark.asyncio
-    async def test_call_has_structured_content(self, apps_on):
+    async def test_opt_in_call_has_structured_content(self, apps_on, unknown_on):
         handlers = build_handlers(_registry())
         params = SimpleNamespace(name='RowsTool', arguments={})
         result = await handlers['on_call_tool'](UNKNOWN, params)
         assert result.structured_content['kind'] == 'test_rows'
 
     @pytest.mark.asyncio
-    async def test_error_marker_from_handler_exception(self, apps_on):
+    async def test_opt_in_error_marker_from_handler_exception(self, apps_on, unknown_on):
         handlers = build_handlers(_registry(), require_http_request=True)
         params = SimpleNamespace(name='RowsTool', arguments={})
         result = await handlers['on_call_tool'](UNKNOWN, params)
@@ -514,10 +590,103 @@ class TestFlagOnUnknownCapabilities:
         }
 
     @pytest.mark.asyncio
-    async def test_resources_listed(self, apps_on):
+    async def test_opt_in_resources_listed(self, apps_on, unknown_on):
         handlers = build_handlers(_registry())
         listed = await handlers['on_list_resources'](UNKNOWN, None)
         assert [str(r.uri) for r in listed.resources] == [VIEW_URI]
+
+    @pytest.mark.asyncio
+    async def test_opt_in_leaves_known_non_ui_client_off(self, apps_on, unknown_on):
+        async with Client(_server(_registry())) as client:
+            tools = (await client.list_tools()).tools
+            result = await client.call_tool('RowsTool', {})
+        assert all('ui' not in (t.meta or {}) for t in tools)
+        assert result.structured_content is None
+
+
+@asynccontextmanager
+async def _serve_http(server):
+    from mcp_server_opensearch.streaming_server import MCPStarletteApp
+
+    ready = asyncio.Event()
+
+    class _Uvicorn(uvicorn.Server):
+        async def startup(self, sockets=None):
+            await super().startup(sockets=sockets)
+            ready.set()
+
+        def capture_signals(self):
+            # sse_starlette finds a server through its signal handler and, once it stops, ends
+            # every later SSE stream in the process, which hangs later tests.
+            return nullcontext()
+
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1', 0))
+        app = MCPStarletteApp(server).create_app()
+        http = _Uvicorn(uvicorn.Config(app, log_level='warning'))
+        task = asyncio.create_task(http.serve(sockets=[listener]))
+        try:
+            await asyncio.wait_for(ready.wait(), 10)
+            yield f'http://127.0.0.1:{listener.getsockname()[1]}/mcp'
+        finally:
+            http.should_exit = True
+            await asyncio.wait_for(task, 10)
+
+
+class TestStatelessHttp:
+    """End to end over the default stateless streamable HTTP transport on 127.0.0.1."""
+
+    async def _observe(self, ui, mode):
+        return await asyncio.wait_for(self._run(ui, mode), 30)
+
+    async def _run(self, ui, mode):
+        async with _serve_http(_server(_registry())) as url:
+            async with Client(url, extensions=UI_CLIENT if ui else None, mode=mode) as client:
+                handshake = client.server_capabilities.resources is not None
+                tools = {t.name: t for t in (await client.list_tools()).tools}
+                result = await client.call_tool('RowsTool', {})
+                try:
+                    resources = len((await client.list_resources()).resources)
+                except MCPError:
+                    resources = None
+        return {
+            'handshake': handshake,
+            'ui': 'ui' in (tools['RowsTool'].meta or {}),
+            'structured': result.structured_content is not None,
+            'resources': resources,
+            'text': result.content[0].text,
+        }
+
+    OFF = {'handshake': False, 'ui': False, 'structured': False, 'resources': None}
+    ON = {'ui': True, 'structured': True, 'resources': 1}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('ui', [True, False])
+    async def test_legacy_clients_get_no_apps_by_default(self, apps_on, ui):
+        seen = await self._observe(ui, 'legacy')
+        # The handshake sees a UI client's declaration; later stateless requests do not.
+        assert {**seen, 'handshake': False} == {**self.OFF, 'text': 'rows'}
+        assert seen['handshake'] is ui
+
+    @pytest.mark.asyncio
+    async def test_legacy_ui_client_gets_apps_when_opted_in(self, apps_on, unknown_on):
+        seen = await self._observe(True, 'legacy')
+        assert seen == {**self.ON, 'handshake': True, 'text': 'rows'}
+
+    @pytest.mark.asyncio
+    async def test_legacy_non_ui_client_gets_apps_after_handshake_when_opted_in(
+        self, apps_on, unknown_on
+    ):
+        # Only the handshake sees the declaration; later requests are unknown, so opted in.
+        seen = await self._observe(False, 'legacy')
+        assert seen == {**self.ON, 'handshake': False, 'text': 'rows'}
+
+    @pytest.mark.asyncio
+    async def test_per_request_capabilities_gate_each_request(self, apps_on):
+        ui = await self._observe(True, 'auto')
+        plain = await self._observe(False, 'auto')
+        assert {k: ui[k] for k in self.ON} == self.ON
+        assert {k: plain[k] for k in self.ON} == {k: self.OFF[k] for k in self.ON}
 
 
 BASE_INSTRUCTIONS = 'Base instructions.'

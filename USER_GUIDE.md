@@ -767,6 +767,7 @@ If the port is omitted, this server inserts the usual HTTP(S) default so traffic
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `OPENSEARCH_MCP_APPS_ENABLED` | No | `"false"` | Experimental. When `"true"`, turns on MCP Apps support for clients that support the extension. No views ship yet. See [MCP Apps (experimental)](#mcp-apps-experimental). |
+| `OPENSEARCH_MCP_APPS_UNKNOWN_CLIENTS` | No | `"false"` | With MCP Apps enabled, when `"true"`, also serves Apps to clients whose capabilities the server cannot see, such as streamable HTTP requests before protocol 2026-07-28. See [MCP Apps (experimental)](#mcp-apps-experimental). |
 
 ### Logging & Monitoring Variables
 
@@ -981,7 +982,21 @@ Configuration file settings have higher priority than runtime parameters. If bot
 
 This release ships the server core only. Views arrive in later releases, and no tool is bound to one yet, so turning the flag on changes nothing: the server advertises neither the UI extension nor a resources capability, and every client gets the same handshake, tools, instructions and results as with the flag off.
 
-Once a view is bound, the server serves it only to clients that advertise the UI extension or whose capabilities are unknown (stateless streamable HTTP before protocol 2026-07-28). Clients that declare capabilities without the UI extension keep the flag-off behaviour. The model still receives the same text result, `GenericOpenSearchApiTool` is never offered to views, and calls a view makes go through the same tool filters, `allow_write` setting, credentials and cluster as the assistant's calls.
+Once a view is bound, the server serves it only to clients that advertise the UI extension. Clients that declare capabilities without it, and clients whose capabilities the server cannot see, keep the flag-off behaviour: no `_meta.ui`, no `structuredContent` and no UI resources.
+
+Which requests can see the client's declaration depends on the transport:
+
+| Transport | Requests that see the client's capabilities |
+|-----------|---------------------------------------------|
+| stdio, and SSE (`/sse` with `--transport stream`) | Every request after `initialize` |
+| Streamable HTTP (`/mcp` with `--transport stream`, always stateless), protocol 2026-07-28 | Every request, since each one carries the client's capabilities |
+| Streamable HTTP, protocols before 2026-07-28 | Only `initialize`. Later requests count as unknown |
+
+On streamable HTTP before 2026-07-28, the `initialize` result for a client that advertises the UI extension still advertises it, but later requests get no Apps unless the opt-in below is set.
+
+An `initialize` without a `capabilities` object also counts as unknown. Set `OPENSEARCH_MCP_APPS_UNKNOWN_CLIENTS=true` to serve Apps to unknown requests as well, for example when every client of a streamable HTTP deployment renders views. A declaration without the UI extension still gets the flag-off behaviour wherever the server can see it, but on streamable HTTP before 2026-07-28 that is only the `initialize` result: with the opt-in, that client's later requests get Apps.
+
+For clients that get Apps, the text content of a result is unchanged and `structuredContent` is added for the view. Some clients pass `structuredContent` to the model in place of the text, which is why unknown clients do not get it by default. `GenericOpenSearchApiTool` is never offered to views, and calls a view makes go through the same tool filters, `allow_write` setting, credentials and cluster as the assistant's calls.
 
 ## Response Size Limiting
 

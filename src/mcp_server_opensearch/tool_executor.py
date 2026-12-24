@@ -57,7 +57,7 @@ async def execute_tool(
         name: The display name of the tool as seen by the MCP client.
         arguments: The raw argument dict from the MCP protocol.
         enabled_tools: The enabled tools registry dict.
-        view: Build MCP Apps structuredContent when the tool is bound to a view.
+        view: Build MCP Apps structuredContent. The caller passes True only for a view-bound tool.
 
     Returns:
         list[TextContent]: The tool's result (success or error text).
@@ -85,9 +85,8 @@ async def execute_tool(
 
         tool = enabled_tools[found_tool_key]
         from tools.tool_params import validate_args_for_mode
-        from tools.ui_resources import is_view_bound, view_structured_content
+        from tools.ui_resources import view_structured_content
 
-        view = view and is_view_bound(tool)
         parsed = validate_args_for_mode(arguments, tool['args_model'])
 
         def finish(items: list, error: bool) -> CallToolResult:

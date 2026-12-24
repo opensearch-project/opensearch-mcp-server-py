@@ -10,6 +10,7 @@ from tools.ui_resources import (
     STRUCTURED_CONTENT_MAX_ROWS,
     UI_RESOURCES,
     apps_enabled,
+    apps_for_unknown_clients,
     bound_resource_uris,
     cap_structured_content,
     finalize_view_payload,
@@ -51,6 +52,17 @@ class TestFlag:
     def test_apps_disabled_by_default(self, monkeypatch):
         monkeypatch.delenv('OPENSEARCH_MCP_APPS_ENABLED', raising=False)
         assert apps_enabled() is False
+
+    @pytest.mark.parametrize(
+        'value,expected', [('true', True), (' True ', True), ('1', False), ('', False)]
+    )
+    def test_apps_for_unknown_clients(self, monkeypatch, value, expected):
+        monkeypatch.setenv('OPENSEARCH_MCP_APPS_UNKNOWN_CLIENTS', value)
+        assert apps_for_unknown_clients() is expected
+
+    def test_unknown_clients_off_by_default(self, monkeypatch):
+        monkeypatch.delenv('OPENSEARCH_MCP_APPS_UNKNOWN_CLIENTS', raising=False)
+        assert apps_for_unknown_clients() is False
 
 
 class TestCaps:
@@ -146,6 +158,18 @@ class TestCaps:
         assert table['column_count'] == STRUCTURED_CONTENT_MAX_COLUMNS + 1
         assert len(table['columns']) == STRUCTURED_CONTENT_MAX_COLUMNS and len(table['rows']) == 3
 
+    @pytest.mark.parametrize('width', [2, STRUCTURED_CONTENT_MAX_COLUMNS + 1])
+    def test_dict_rows_fail_with_a_clear_error(self, width):
+        columns = [f'c{i}' for i in range(width)]
+        rows = [dict.fromkeys(columns, 1)]
+        with pytest.raises(
+            ValueError, match='rows must be lists of cells in column order, got dict'
+        ):
+            cap_structured_content(_payload(rows, columns))
+        tables = [{'name': 't', 'columns': columns, 'rows': rows}]
+        with pytest.raises(ValueError, match='got dict'):
+            cap_structured_content(_payload([['x']], meta={'aggregations': tables}))
+
     def test_byte_cap_halves_the_largest_table(self):
         tables = [
             {'name': 'small', 'columns': ['key', 'doc_count'], 'rows': [['a', 1]]},
@@ -232,6 +256,25 @@ class TestViewPayload:
             'omitted': 'unsupported_format',
             'tool': 'X',
         }
+
+    def test_dict_rows_become_unsupported_format_with_a_clear_warning(self, rows_view, caplog):
+        columns = [f'c{i}' for i in range(STRUCTURED_CONTENT_MAX_COLUMNS + 1)]
+        view_data = {'columns': columns, 'rows': [dict.fromkeys(columns, 1)]}
+        items = [{'type': 'text', 'text': 't', 'view_data': view_data}]
+        sc = view_structured_content('X', _info(), 'X', items, None, False)
+        assert sc == {
+            'kind': 'test_rows',
+            'version': 1,
+            'omitted': 'unsupported_format',
+            'tool': 'X',
+        }
+        assert 'ValueError: view table rows must be lists of cells in column order' in caplog.text
+
+    def test_dict_rows_marker_keeps_refreshable(self, rows_view):
+        view_data = {'columns': ['a'], 'rows': [{'a': 1}]}
+        items = [{'type': 'text', 'text': 't', 'view_data': view_data}]
+        sc = view_structured_content('X', _info(ui_app_callable=True), 'X', items, None, False)
+        assert sc['omitted'] == 'unsupported_format' and sc['refreshable'] is True
 
     def test_view_structured_content_finalize_failure(self, rows_view):
         with patch('tools.ui_resources.finalize_view_payload', side_effect=RuntimeError('boom')):

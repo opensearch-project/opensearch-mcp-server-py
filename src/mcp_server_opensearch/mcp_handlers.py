@@ -26,6 +26,7 @@ from starlette.requests import Request
 from tools.ui_resources import (
     UI_RESOURCES,
     apps_enabled,
+    apps_for_unknown_clients,
     bound_resource_uris,
     finalize_view_payload,
     is_app_callable,
@@ -59,8 +60,17 @@ def _advertises_apps(capabilities: Any) -> bool:
     return isinstance(mime_types, list) and APP_MIME_TYPE in mime_types
 
 
+def apps_apply(support: bool | None) -> bool:
+    """Return True when Apps apply to a client, given its client_apps_support() value.
+
+    A client that advertises the UI extension gets Apps. A client whose capabilities are
+    unknown gets them only with OPENSEARCH_MCP_APPS_UNKNOWN_CLIENTS on.
+    """
+    return support is True or (support is None and apps_for_unknown_clients())
+
+
 async def _gate_handshake(ctx, call_next):
-    # A client known not to support Apps gets the flag-off handshake.
+    # A client Apps do not apply to gets the flag-off handshake.
     result = await call_next(ctx)
     if ctx.method not in ('initialize', 'server/discover'):
         return result
@@ -74,10 +84,10 @@ async def _gate_handshake(ctx, call_next):
         return result
     if ctx.method == 'initialize':
         capabilities = (ctx.params or {}).get('capabilities')
-        applies = not isinstance(capabilities, dict) or _advertises_apps(capabilities)
+        support = _advertises_apps(capabilities) if isinstance(capabilities, dict) else None
     else:
-        applies = client_apps_support(ctx) is not False
-    if applies:
+        support = client_apps_support(ctx)
+    if apps_apply(support):
         return result
     server_caps = dict(result.get('capabilities') or {})
     # UI resources are the only resources this server serves, so the capability goes too.
@@ -110,14 +120,13 @@ def build_handlers(enabled_tools: dict, require_http_request: bool = False) -> d
     With require_http_request, a tool call that did not arrive on an HTTP request (as OAuth
     requires) returns an error result instead of running the tool. With
     OPENSEARCH_MCP_APPS_ENABLED on and a view bound to an enabled tool, view-bound tools also
-    serve MCP Apps metadata, structuredContent and UI resources to clients that are not known
-    to lack Apps support.
+    serve MCP Apps metadata, structuredContent and UI resources to clients Apps apply to (see
+    apps_apply).
     """
     apps = _apps_on(enabled_tools)
 
     def active(ctx) -> bool:
-        # Hybrid gating: on unless the client is known not to support Apps.
-        return apps and client_apps_support(ctx) is not False
+        return apps and apps_apply(client_apps_support(ctx))
 
     async def _list_tools(ctx, params) -> ListToolsResult:
         apps_active = active(ctx)

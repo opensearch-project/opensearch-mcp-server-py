@@ -12,6 +12,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 APPS_ENABLED_ENV = 'OPENSEARCH_MCP_APPS_ENABLED'
+APPS_UNKNOWN_CLIENTS_ENV = 'OPENSEARCH_MCP_APPS_UNKNOWN_CLIENTS'
 STRUCTURED_CONTENT_VERSION = 1
 STRUCTURED_CONTENT_MAX_BYTES = 1024 * 1024
 STRUCTURED_CONTENT_MAX_ROWS = 500
@@ -40,6 +41,15 @@ def resource_meta(uri: str) -> dict:
 def apps_enabled() -> bool:
     """Return True when OPENSEARCH_MCP_APPS_ENABLED is set to true."""
     return os.getenv(APPS_ENABLED_ENV, '').strip().lower() == 'true'
+
+
+def apps_for_unknown_clients() -> bool:
+    """Return True when OPENSEARCH_MCP_APPS_UNKNOWN_CLIENTS is set to true.
+
+    Clients whose capabilities the server cannot see then get Apps as if they advertised the
+    UI extension.
+    """
+    return os.getenv(APPS_UNKNOWN_CLIENTS_ENV, '').strip().lower() == 'true'
 
 
 def load_ui_html(uri: str) -> str:
@@ -96,7 +106,11 @@ def omitted_marker(kind: str, reason: str, size: int | None = None) -> dict:
     return marker
 
 
-# Builder kind -> builder(raw tool response, parsed tool args) returning a payload or None.
+# Builder kind -> builder(view_data, parsed tool args) returning a payload dict or None.
+# A payload has 'kind' and 'version'; a table payload adds 'columns' (list[str]) and 'rows'
+# (list[list], one cell per column in column order). Tables in meta.aggregations use the same
+# shape. Rows of any other type (for example dicts) fail the caps with a ValueError, and the
+# view gets an unsupported_format marker.
 VIEW_BUILDERS: dict[str, Any] = {}
 
 
@@ -110,6 +124,11 @@ def _serialized_size(payload: Any) -> int:
 
 
 def _cap_table(columns: list, rows: list) -> tuple[list, list, bool]:
+    bad = next((row for row in rows if not isinstance(row, list)), None)
+    if bad is not None:
+        raise ValueError(
+            f'view table rows must be lists of cells in column order, got {type(bad).__name__}'
+        )
     truncated = False
     if len(rows) > STRUCTURED_CONTENT_MAX_ROWS:
         rows, truncated = rows[:STRUCTURED_CONTENT_MAX_ROWS], True
@@ -209,7 +228,11 @@ def view_structured_content(
 ) -> dict:
     """Build the structuredContent for a view-bound tool from its raw response.
 
-    A builder failure never fails the tool call: the view gets an unsupported_format marker.
+    The tool attaches the data for its view as `view_data` on the first item it returns, next
+    to its unchanged `text`. `_build_call_tool_result` drops `view_data` from the content, so
+    the model never sees it; here the tool's `ui_kind` builder in VIEW_BUILDERS turns it into
+    the payload, which finalize_view_payload stamps and caps. A builder failure never fails
+    the tool call: the view gets an unsupported_format marker.
     """
     kind = tool_info['ui_kind']
     refreshable = is_app_callable(tool_key, tool_info)
@@ -226,4 +249,7 @@ def view_structured_content(
         return finalize_view_payload(structured, kind, tool_name, is_error, refreshable)
     except Exception as e:
         logger.warning(f'Could not finalize the {kind} view payload: {type(e).__name__}: {e}')
-        return {**omitted_marker(kind, OMITTED_UNSUPPORTED_FORMAT), 'tool': tool_name}
+        marker = {**omitted_marker(kind, OMITTED_UNSUPPORTED_FORMAT), 'tool': tool_name}
+        if refreshable:
+            marker['refreshable'] = True
+        return marker

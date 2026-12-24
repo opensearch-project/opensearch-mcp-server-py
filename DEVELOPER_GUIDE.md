@@ -11,6 +11,7 @@
 - [Development Configuration](#development-configuration)
 - [Managing Dependencies](#managing-dependencies)
 - [Adding Custom Tools](#adding-custom-tools)
+- [Passing Data to an MCP Apps View](#passing-data-to-an-mcp-apps-view)
 - [Testing](#testing)
 
 ## Overview
@@ -346,6 +347,15 @@ The Search Relevance Workbench added 18 tools with zero infrastructure changes â
 > # SPDX-License-Identifier: Apache-2.0
 > ```
 
+## Passing Data to an MCP Apps View
+
+With `OPENSEARCH_MCP_APPS_ENABLED` on, a tool bound to a view (see [MCP Apps](USER_GUIDE.md#mcp-apps-experimental)) passes data to it as follows:
+
+1. **Tool**: the tool function returns its usual list of content items. It adds the data for the view as `view_data` on the **first** item, next to its unchanged `text`. Errors still go through `log_tool_error()`.
+2. **Handler**: `_build_call_tool_result` (`tool_executor.py`) copies only `type` and `text` into the result content, so `view_data` never reaches the model or clients that do not get Apps.
+3. **Builder**: for clients that get Apps, `view_structured_content` (`ui_resources.py`) calls the `VIEW_BUILDERS` entry named by the tool's `ui_kind` with `view_data` and the parsed arguments. The builder returns the payload dict, or `None` when `view_data` has no shape the view can show.
+4. **Payload**: `kind`, `version` and the view's fields. A table has `columns` (`list[str]`) and `rows` (`list[list]`, one cell per column in column order); tables in `meta.aggregations` use the same shape. `finalize_view_payload` adds `tool` and, for app-callable tools, `refreshable`, then applies the caps: 500 rows and 100 columns per table, then 1 MiB of UTF-8 JSON, halving the largest table until it fits. Cut tables get `truncated` and the original `row_count` or `column_count`.
+5. **Markers**: instead of a payload, the view gets `{kind, version, omitted, tool}` (plus `refreshable` when set) with `omitted` set to `error` (the call failed), `unsupported_format` (no `view_data`, the builder returned `None` or raised, or rows are not lists) or `too_large` (still over 1 MiB, with `bytes`). A builder failure never fails the tool call.
 
 ## Testing
 
