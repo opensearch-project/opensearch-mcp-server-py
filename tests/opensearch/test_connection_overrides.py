@@ -854,10 +854,12 @@ class TestConnectionOverrideValidation:
         )
 
         set_mode('multi')
-        masked = _mask_sensitive_dict({
-            'opensearch_url': 'https://admin:pw@[::1:9200',
-            'items': [{'password': 'nested-secret'}],
-        })
+        masked = _mask_sensitive_dict(
+            {
+                'opensearch_url': 'https://admin:pw@[::1:9200',
+                'items': [{'password': 'nested-secret'}],
+            }
+        )
         assert masked['opensearch_url'] == '***'
         assert masked['items'] == [{'password': '***'}]
 
