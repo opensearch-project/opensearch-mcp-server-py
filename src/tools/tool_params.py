@@ -115,10 +115,15 @@ def validate_args_for_mode(args_dict: Dict[str, Any], args_model_class: Type[T])
         if isinstance(e, ValidationError):
             masked_errors = []
             for err in e.errors():
-                loc = '.'.join(str(part) for part in err.get('loc', ()))
+                loc_parts = err.get('loc', ())
+                loc = '.'.join(str(part) for part in loc_parts)
                 msg = err.get('msg', str(err))
                 if 'input' in err:
-                    last_key = str(err['loc'][-1]) if err.get('loc') else ''
+                    last_key = ''
+                    for part in reversed(loc_parts):
+                        if isinstance(part, str):
+                            last_key = part
+                            break
                     masked_input = _mask_sensitive_value(err['input'], last_key)
                     masked_errors.append(f'{loc}: {msg} [input_value={masked_input!r}]')
                 else:

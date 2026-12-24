@@ -875,3 +875,27 @@ class TestConnectionOverrideValidation:
         err_msg = str(exc_info.value)
         assert 'secret-pw' not in err_msg
         assert '***' in err_msg
+
+    def test_validate_args_masks_list_indexed_sensitive_field(self):
+        """List-indexed Pydantic loc entries inherit the parent sensitive field name."""
+        import pytest
+        from mcp_server_opensearch.global_state import set_mode
+        from pydantic import BaseModel
+        from tools.tool_params import validate_args_for_mode
+
+        class TokenArgs(BaseModel):
+            opensearch_cluster_name: str
+            tokens: list[str]
+
+        set_mode('multi')
+        with pytest.raises(ValueError) as exc_info:
+            validate_args_for_mode(
+                {
+                    'opensearch_cluster_name': 'test-cluster',
+                    'tokens': [12345],
+                },
+                TokenArgs,
+            )
+        err_msg = str(exc_info.value)
+        assert '12345' not in err_msg
+        assert '***' in err_msg
