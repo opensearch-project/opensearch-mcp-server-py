@@ -801,3 +801,101 @@ class TestConnectionOverrideValidation:
         result = validate_args_for_mode(args_dict, ListIndicesArgs)
         assert result.opensearch_url == 'https://dynamic.example.com'
         assert result.opensearch_cluster_name == 'my-cluster'
+
+    def test_validate_args_masks_credentials_on_missing_field_single_mode(self):
+        """validate_args_for_mode masks password and secrets in missing-field error message."""
+        import pytest
+        from tools.tool_params import GetIndexMappingArgs, validate_args_for_mode
+
+        args_dict = {
+            'opensearch_url': 'https://x.example.com',
+            'opensearch_username': 'testuser',
+            'opensearch_password': 'super-secret-password',
+            'aws_secret_access_key': 'super-secret-aws-key',
+        }
+        with pytest.raises(ValueError) as exc_info:
+            validate_args_for_mode(args_dict, GetIndexMappingArgs)
+
+        err_msg = str(exc_info.value)
+        assert "Missing required field: 'index'" in err_msg
+        assert 'super-secret-password' not in err_msg
+        assert 'super-secret-aws-key' not in err_msg
+        assert "'opensearch_password': '***'" in err_msg
+        assert "'aws_secret_access_key': '***'" in err_msg
+        assert "'opensearch_username': 'testuser'" in err_msg
+
+    def test_validate_args_masks_url_userinfo_on_missing_field(self):
+        """validate_args_for_mode masks embedded URL credentials in error output."""
+        import pytest
+        from mcp_server_opensearch.global_state import set_mode
+        from tools.tool_params import GetIndexMappingArgs, validate_args_for_mode
+
+        set_mode('multi')
+        args_dict = {
+            'opensearch_cluster_name': 'test-cluster',
+            'opensearch_url': 'https://admin:my-inline-pass@localhost:9200',
+        }
+        with pytest.raises(ValueError) as exc_info:
+            validate_args_for_mode(args_dict, GetIndexMappingArgs)
+
+        err_msg = str(exc_info.value)
+        assert "Missing required field: 'index'" in err_msg
+        assert 'my-inline-pass' not in err_msg
+        assert 'https://admin:***@localhost:9200' in err_msg
+
+    def test_validate_args_masks_malformed_url_and_lists_and_validation_errors(self):
+        """Malformed URLs, list-nested secrets, and non-missing ValidationErrors are masked."""
+        import pytest
+        from mcp_server_opensearch.global_state import set_mode
+        from tools.tool_params import (
+            GetIndexMappingArgs,
+            _mask_sensitive_dict,
+            validate_args_for_mode,
+        )
+
+        set_mode('multi')
+        masked = _mask_sensitive_dict(
+            {
+                'opensearch_url': 'https://admin:pw@[::1:9200',
+                'items': [{'password': 'nested-secret'}],
+            }
+        )
+        assert masked['opensearch_url'] == '***'
+        assert masked['items'] == [{'password': '***'}]
+
+        with pytest.raises(ValueError) as exc_info:
+            validate_args_for_mode(
+                {
+                    'opensearch_cluster_name': 'test-cluster',
+                    'index': 'my-index',
+                    'opensearch_password': ['secret-pw'],
+                },
+                GetIndexMappingArgs,
+            )
+        err_msg = str(exc_info.value)
+        assert 'secret-pw' not in err_msg
+        assert '***' in err_msg
+
+    def test_validate_args_masks_list_indexed_sensitive_field(self):
+        """List-indexed Pydantic loc entries inherit the parent sensitive field name."""
+        import pytest
+        from mcp_server_opensearch.global_state import set_mode
+        from pydantic import BaseModel
+        from tools.tool_params import validate_args_for_mode
+
+        class TokenArgs(BaseModel):
+            opensearch_cluster_name: str
+            tokens: list[str]
+
+        set_mode('multi')
+        with pytest.raises(ValueError) as exc_info:
+            validate_args_for_mode(
+                {
+                    'opensearch_cluster_name': 'test-cluster',
+                    'tokens': [12345],
+                },
+                TokenArgs,
+            )
+        err_msg = str(exc_info.value)
+        assert '12345' not in err_msg
+        assert '***' in err_msg
