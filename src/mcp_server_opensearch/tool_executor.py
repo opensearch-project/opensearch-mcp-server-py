@@ -24,10 +24,25 @@ from mcp_server_opensearch.client_context import client_name_var
 logger = logging.getLogger(__name__)
 
 
+class ToolCallError(ValueError):
+    """A tool call rejected before the tool ran. error_type names why, as in the metric log."""
+
+    def __init__(self, error_type: str, message: str):
+        """Create the error with its error_type and message."""
+        super().__init__(message)
+        self.error_type = error_type
+
+
 def _build_call_tool_result(result: list, is_error: bool) -> CallToolResult:
     # Convert a tool's raw content list into a CallToolResult.
 
+    # Only the first non-None json_data in the result list is used.
+    # All current tools return exactly one content block, so this is not a limitation in practice.
+    # If a future tool needs to return multiple structured blocks it
+    # should merge them into a single dict before returning.
+
     content: list[ContentBlock] = []
+    structured_content = None
     for item in result or []:
         if isinstance(item, dict):
             content.append(
@@ -36,10 +51,19 @@ def _build_call_tool_result(result: list, is_error: bool) -> CallToolResult:
                     text=item.get('text', ''),
                 )
             )
+            if (
+                'json_data' in item
+                and item['json_data'] is not None
+                and structured_content is None
+            ):
+                data = item['json_data']
+                structured_content = data if isinstance(data, dict) else {'result': data}
         else:
             content.append(item)
 
-    return CallToolResult(content=content, is_error=is_error)
+    return CallToolResult(
+        content=content, is_error=is_error, structured_content=structured_content
+    )
 
 
 async def execute_tool(
@@ -63,7 +87,7 @@ async def execute_tool(
         list[TextContent]: The tool's result (success or error text).
 
     Raises:
-        ValueError: If the tool name is unknown or disabled.
+        ToolCallError: If the tool name is unknown or disabled, or its arguments are invalid.
     """
     start_time = time.monotonic()
     status = 'success'
@@ -81,19 +105,25 @@ async def execute_tool(
         if not found_tool_key:
             status = 'error'
             error_type = 'UnknownToolError'
-            raise ValueError(f'Unknown or disabled tool: {name}')
+            raise ToolCallError(error_type, f'Unknown or disabled tool: {name}')
 
         tool = enabled_tools[found_tool_key]
+        from tools.tool_logging import tool_error_data
         from tools.tool_params import validate_args_for_mode
         from tools.ui_resources import view_structured_content
 
-        parsed = validate_args_for_mode(arguments, tool['args_model'])
+        try:
+            parsed = validate_args_for_mode(arguments, tool['args_model'])
+        except ValueError as e:
+            raise ToolCallError('ValidationError', str(e)) from e
 
         def finish(items: list, error: bool) -> CallToolResult:
             result = _build_call_tool_result(items, error)
             if not view:
                 return result
             structured = view_structured_content(found_tool_key, tool, name, items, parsed, error)
+            if error and result.structured_content:
+                structured = {**structured, **result.structured_content}
             return result.model_copy(update={'structured_content': structured})
 
         # Reject tools OpenSearch Serverless cannot serve when this call resolves to
@@ -106,15 +136,17 @@ async def execute_tool(
             status = 'error'
             error_type = 'ServerlessUnsupportedToolError'
             is_error = True
+            message = (
+                f"'{name}' is not supported on OpenSearch Serverless, which does "
+                'not implement cluster, node, or monitoring APIs.'
+            )
             return finish(
                 [
-                    TextContent(
-                        type='text',
-                        text=(
-                            f"'{name}' is not supported on OpenSearch Serverless, which does "
-                            'not implement cluster, node, or monitoring APIs.'
-                        ),
-                    )
+                    {
+                        'type': 'text',
+                        'text': message,
+                        'json_data': tool_error_data(error_type, message),
+                    }
                 ],
                 True,
             )
@@ -131,12 +163,9 @@ async def execute_tool(
 
         return finish(result, is_error)
 
-    except ValueError:
-        # For unknown tool, status/error_type were already set above.
-        # For validation errors (from validate_args_for_mode), set them now.
-        if status != 'error':
-            status = 'error'
-            error_type = 'ValidationError'
+    except ToolCallError as e:
+        status = 'error'
+        error_type = e.error_type
         raise
 
     except Exception as e:

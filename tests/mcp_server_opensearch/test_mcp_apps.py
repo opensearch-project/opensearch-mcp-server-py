@@ -281,7 +281,11 @@ class TestSharedHandlerParity:
         tools['RowsTool']['function'].side_effect = RuntimeError('boom')
         async with Client(_server(tools)) as client:
             result = await client.call_tool('RowsTool', {})
-        assert _wire(result) == {'content': [{'type': 'text', 'text': 'boom'}], 'isError': True}
+        assert _wire(result) == {
+            'content': [{'type': 'text', 'text': 'boom'}],
+            'isError': True,
+            'structuredContent': {'error': {'exception_type': 'RuntimeError', 'message': 'boom'}},
+        }
 
     @pytest.mark.asyncio
     async def test_mcp_error_propagates(self, mode):
@@ -308,6 +312,12 @@ class TestSharedHandlerParity:
         assert _wire(result) == {
             'content': [{'type': 'text', 'text': 'Unknown or disabled tool: NoSuchTool'}],
             'isError': True,
+            'structuredContent': {
+                'error': {
+                    'exception_type': 'UnknownToolError',
+                    'message': 'Unknown or disabled tool: NoSuchTool',
+                }
+            },
         }
 
     @pytest.mark.asyncio
@@ -457,6 +467,7 @@ class TestFlagOnUiClient:
             'omitted': 'error',
             'tool': 'RowsTool',
             'refreshable': True,
+            'error': {'exception_type': 'ValidationError', 'message': 'bad'},
         }
 
     @pytest.mark.asyncio
@@ -469,6 +480,18 @@ class TestFlagOnUiClient:
             result = await client.call_tool('RowsTool', {})
         assert result.is_error
         assert result.structured_content['omitted'] == 'error'
+
+    @pytest.mark.asyncio
+    async def test_soft_error_marker_carries_structured_error(self, apps_on):
+        tools = _registry()
+        error = {'exception_type': 'RequestError', 'message': 'Error: bad', 'status_code': 400}
+        tools['RowsTool']['function'].return_value = [
+            {'type': 'text', 'text': 'Error: bad', 'is_error': True, 'json_data': {'error': error}}
+        ]
+        async with Client(_server(tools), extensions=UI_CLIENT) as client:
+            result = await client.call_tool('RowsTool', {})
+        assert result.structured_content['omitted'] == 'error'
+        assert result.structured_content['error'] == error
 
     @pytest.mark.asyncio
     async def test_unsupported_format_marker(self, apps_on):
@@ -539,7 +562,13 @@ class TestFlagOnUnknownCapabilities:
         handlers = build_handlers(_registry(), require_http_request=True)
         params = SimpleNamespace(name='RowsTool', arguments={})
         result = await handlers['on_call_tool'](UNKNOWN, params)
-        assert result.is_error and result.structured_content is None
+        assert result.is_error
+        assert result.structured_content == {
+            'error': {
+                'exception_type': 'ValueError',
+                'message': 'OAuth tool calls require an authenticated HTTP request',
+            }
+        }
 
     @pytest.mark.asyncio
     async def test_initialize_without_ui_then_stateless_requests(self, apps_on):
@@ -587,6 +616,10 @@ class TestFlagOnUnknownCapabilities:
             'omitted': 'error',
             'tool': 'RowsTool',
             'refreshable': True,
+            'error': {
+                'exception_type': 'ValueError',
+                'message': 'OAuth tool calls require an authenticated HTTP request',
+            },
         }
 
     @pytest.mark.asyncio

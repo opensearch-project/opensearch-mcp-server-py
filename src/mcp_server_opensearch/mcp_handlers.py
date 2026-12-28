@@ -17,7 +17,6 @@ from mcp.types import (
     ReadResourceRequestParams,
     ReadResourceResult,
     Resource,
-    TextContent,
     TextResourceContents,
     Tool,
 )
@@ -148,7 +147,12 @@ def build_handlers(enabled_tools: dict, require_http_request: bool = False) -> d
 
     async def _call_tool(ctx, params: CallToolRequestParams) -> CallToolResult:
         from mcp_server_opensearch.client_context import request_context_var
-        from mcp_server_opensearch.tool_executor import _build_call_tool_result, execute_tool
+        from mcp_server_opensearch.tool_executor import (
+            ToolCallError,
+            _build_call_tool_result,
+            execute_tool,
+        )
+        from tools.tool_logging import tool_error_data
 
         view_tool = _view_bound_tool(enabled_tools, params.name) if active(ctx) else None
         token = request_context_var.set(ctx.request)
@@ -163,12 +167,14 @@ def build_handlers(enabled_tools: dict, require_http_request: bool = False) -> d
         except MCPError:
             raise
         except Exception as e:
+            exception_type = e.error_type if isinstance(e, ToolCallError) else type(e).__name__
             result = _build_call_tool_result(
                 [
-                    TextContent(
-                        type='text',
-                        text=str(e),
-                    )
+                    {
+                        'type': 'text',
+                        'text': str(e),
+                        'json_data': tool_error_data(exception_type, str(e)),
+                    }
                 ],
                 is_error=True,
             )
@@ -177,7 +183,9 @@ def build_handlers(enabled_tools: dict, require_http_request: bool = False) -> d
                 marker = finalize_view_payload(
                     None, info['ui_kind'], params.name, True, is_app_callable(key, info)
                 )
-                result = result.model_copy(update={'structured_content': marker})
+                result = result.model_copy(
+                    update={'structured_content': {**marker, **result.structured_content}}
+                )
             return result
         finally:
             request_context_var.reset(token)
