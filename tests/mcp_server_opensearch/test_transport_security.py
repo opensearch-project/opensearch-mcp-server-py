@@ -1,0 +1,183 @@
+# Copyright OpenSearch Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+"""Tests for the streaming transport Host/Origin allow-list (DNS rebinding protection)."""
+
+import logging
+import pytest
+import pytest_asyncio
+from mcp_server_opensearch.streaming_server import MCPStarletteApp, create_mcp_server
+from mcp_server_opensearch.transport_security import build_transport_security
+from starlette.testclient import TestClient
+from unittest.mock import AsyncMock, Mock, patch
+
+
+INITIALIZE_BODY = {
+    'jsonrpc': '2.0',
+    'id': 1,
+    'method': 'initialize',
+    'params': {
+        'protocolVersion': '2025-06-18',
+        'capabilities': {},
+        'clientInfo': {'name': 'transport-security-test', 'version': '1'},
+    },
+}
+
+
+class TestBuildTransportSecurity:
+    def test_loopback_defaults(self):
+        settings = build_transport_security('127.0.0.1', 9900)
+        assert settings.enable_dns_rebinding_protection is True
+        assert settings.allowed_hosts == ['127.0.0.1:9900', 'localhost:9900', '[::1]:9900']
+        assert settings.allowed_origins == [
+            'http://127.0.0.1:9900',
+            'http://localhost:9900',
+            'http://[::1]:9900',
+        ]
+
+    def test_concrete_bind_address_is_added(self):
+        settings = build_transport_security('192.168.1.10', 9901)
+        assert '192.168.1.10:9901' in settings.allowed_hosts
+        assert 'http://192.168.1.10:9901' in settings.allowed_origins
+
+    @pytest.mark.parametrize('host', ['0.0.0.0', '::'])
+    def test_wildcard_bind_keeps_loopback_defaults_only(self, host):
+        settings = build_transport_security(host, 9900)
+        assert settings.allowed_hosts == ['127.0.0.1:9900', 'localhost:9900', '[::1]:9900']
+
+    def test_extra_hosts_and_origins_are_normalized(self):
+        settings = build_transport_security(
+            '0.0.0.0',
+            8080,
+            allowed_hosts=['mcp.example.com', 'proxy.internal:443', 'mcp.example.com'],
+            allowed_origins=['app.example.com', 'https://ui.example.com'],
+        )
+        assert settings.allowed_hosts == [
+            '127.0.0.1:8080',
+            'localhost:8080',
+            '[::1]:8080',
+            'mcp.example.com:8080',
+            'proxy.internal:443',
+        ]
+        assert settings.allowed_origins == [
+            'http://127.0.0.1:8080',
+            'http://localhost:8080',
+            'http://[::1]:8080',
+            'http://app.example.com:8080',
+            'https://ui.example.com',
+        ]
+
+
+class TestTransportSecurityEnforcement:
+    @pytest_asyncio.fixture
+    async def server(self):
+        with (
+            patch(
+                'mcp_server_opensearch.streaming_server.get_tools',
+                new_callable=AsyncMock,
+                return_value={},
+            ),
+            patch(
+                'mcp_server_opensearch.streaming_server.generate_tools_from_openapi',
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+            patch(
+                'mcp_server_opensearch.streaming_server.load_clusters_from_yaml',
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+        ):
+            return await create_mcp_server()
+
+    @staticmethod
+    def _client(server, **kwargs):
+        settings = build_transport_security(
+            kwargs.pop('host', '127.0.0.1'), kwargs.pop('port', 9900), **kwargs
+        )
+        app = MCPStarletteApp(server, security_settings=settings).create_app()
+        return TestClient(app, base_url='http://127.0.0.1:9900', raise_server_exceptions=False)
+
+    def test_bad_host_is_rejected_on_all_streaming_routes(self, server):
+        with self._client(server) as client:
+            headers = {'host': 'evil.example'}
+            assert client.post('/mcp', headers=headers, json=INITIALIZE_BODY).status_code == 421
+            assert client.get('/mcp', headers=headers).status_code == 421
+            assert (
+                client.post('/messages/?session_id=abc', headers=headers, json={}).status_code
+                == 421
+            )
+            response = client.get('/sse', headers=headers)
+            assert response.status_code == 421
+            assert response.text == 'Invalid Host header'
+            # The health probe is not part of the MCP surface and stays reachable.
+            assert client.get('/health', headers=headers).status_code == 200
+
+    def test_bad_origin_is_rejected_on_all_streaming_routes(self, server):
+        with self._client(server) as client:
+            headers = {'origin': 'http://evil.example', 'content-type': 'application/json'}
+            assert client.post('/mcp', headers=headers, json=INITIALIZE_BODY).status_code == 403
+            assert client.post('/messages/', headers=headers, json={}).status_code == 403
+            assert client.get('/sse', headers=headers).status_code == 403
+
+    def test_allowed_host_and_origin_are_served(self, server):
+        with self._client(server) as client:
+            response = client.post(
+                '/mcp', headers={'origin': 'http://localhost:9900'}, json=INITIALIZE_BODY
+            )
+            assert response.status_code == 200
+            assert 'opensearch-mcp-server' in response.text
+            # A request without Origin (non-browser client) passes with an allowed Host.
+            assert client.post('/mcp', json=INITIALIZE_BODY).status_code == 200
+
+    def test_extra_allowed_host_answers(self, server):
+        with self._client(server, host='0.0.0.0', allowed_hosts=['mcp.example.com']) as client:
+            headers = {'host': 'mcp.example.com:9900'}
+            assert client.post('/mcp', headers=headers, json=INITIALIZE_BODY).status_code == 200
+        with self._client(server, host='0.0.0.0') as client:
+            assert (
+                client.post(
+                    '/mcp', headers={'host': 'mcp.example.com:9900'}, json=INITIALIZE_BODY
+                ).status_code
+                == 421
+            )
+
+
+@pytest.mark.asyncio
+async def test_serve_warns_on_wildcard_bind_without_auth(caplog):
+    from mcp_server_opensearch.streaming_server import serve
+
+    mock_server = AsyncMock()
+    with (
+        patch('uvicorn.Server', return_value=mock_server),
+        patch('uvicorn.Config', return_value=Mock()),
+        patch('mcp_server_opensearch.streaming_server.load_oauth_config', return_value=None),
+        patch('mcp_server_opensearch.streaming_server.get_tools', return_value={}),
+        patch(
+            'mcp_server_opensearch.streaming_server.generate_tools_from_openapi', return_value=None
+        ),
+        patch('mcp_server_opensearch.streaming_server.load_clusters_from_yaml', return_value=None),
+        caplog.at_level(logging.WARNING, logger='mcp_server_opensearch.streaming_server'),
+    ):
+        await serve(host='0.0.0.0', port=9900)
+    assert any('no inbound authentication' in record.getMessage() for record in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_serve_does_not_warn_on_loopback(caplog):
+    from mcp_server_opensearch.streaming_server import serve
+
+    mock_server = AsyncMock()
+    with (
+        patch('uvicorn.Server', return_value=mock_server),
+        patch('uvicorn.Config', return_value=Mock()),
+        patch('mcp_server_opensearch.streaming_server.load_oauth_config', return_value=None),
+        patch('mcp_server_opensearch.streaming_server.get_tools', return_value={}),
+        patch(
+            'mcp_server_opensearch.streaming_server.generate_tools_from_openapi', return_value=None
+        ),
+        patch('mcp_server_opensearch.streaming_server.load_clusters_from_yaml', return_value=None),
+        caplog.at_level(logging.WARNING, logger='mcp_server_opensearch.streaming_server'),
+    ):
+        await serve(host='127.0.0.1', port=9900)
+    assert not any('no inbound authentication' in record.getMessage() for record in caplog.records)

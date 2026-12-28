@@ -128,6 +128,30 @@ def main() -> None:
         '--port', type=int, default=9900, help='Port to listen on (streaming only)'
     )
     parser.add_argument(
+        '--allowed-host',
+        dest='allowed_hosts',
+        action='append',
+        default=[],
+        metavar='HOST',
+        help=(
+            'Extra Host header value accepted by the streaming transport (repeatable). '
+            'Defaults to the loopback names with the port; the port is appended when omitted. '
+            'Use when running behind a proxy or on a LAN name.'
+        ),
+    )
+    parser.add_argument(
+        '--allowed-origin',
+        dest='allowed_origins',
+        action='append',
+        default=[],
+        metavar='ORIGIN',
+        help=(
+            'Extra Origin header value accepted by the streaming transport (repeatable). '
+            'Defaults to the loopback origins with the port; http:// and the port are added '
+            'when omitted. Usually the origin of the browser client talking to the server.'
+        ),
+    )
+    parser.add_argument(
         '--mode',
         choices=['single', 'multi'],
         default=os.getenv('OPENSEARCH_MODE', 'single'),
@@ -194,6 +218,8 @@ def main() -> None:
                 profile=args.profile,
                 config_file_path=args.config_file_path,
                 cli_tool_overrides=cli_tool_overrides,
+                allowed_hosts=args.allowed_hosts,
+                allowed_origins=args.allowed_origins,
             )
         )
 

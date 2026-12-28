@@ -675,6 +675,8 @@ python -m mcp_server_opensearch --mode multi
 | `--transport` | string | `stdio` | Transport type: `stdio` or `stream` |
 | `--host` | string | `127.0.0.1` | Host to bind to (streaming only). Pass `0.0.0.0` to expose on all interfaces; the listener has no built-in auth, so front it with an authenticating proxy or restrict access via network controls. |
 | `--port` | integer | `9900` | Port to listen on (streaming only) |
+| `--allowed-host` | string (repeatable) | loopback names with `--port` | Extra `Host` header value the streaming transport accepts (added to `127.0.0.1:<port>`, `localhost:<port>` and `[::1]:<port>`). The port is appended when omitted. Use it when the server is reached through a proxy or a LAN/public name; other `Host` values get 421. |
+| `--allowed-origin` | string (repeatable) | loopback origins with `--port` | Extra `Origin` header value the streaming transport accepts. `http://` and the port are added when omitted. Browser clients must send an allowed origin; other `Origin` values get 403. |
 | `--mode` | string | `single` | Server mode: `single` or `multi` |
 | `--profile` | string | `''` | AWS profile to use for OpenSearch connection |
 | `--config` | string | `''` | Path to a YAML configuration file |
