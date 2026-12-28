@@ -12,9 +12,12 @@ that a loopback server only answers to loopback names.
 
 Entries ending in ``:*`` match any port (the SDK compares the host name and
 treats ``host:*`` as a port wildcard), so the defaults stay valid when the
-server listens on an ephemeral port, for example under a test client. The
-same ``:*`` entry also accepts the name without a port, which is the Host a
-TLS-terminating proxy in front of the server forwards for its 443 endpoint.
+server listens on an ephemeral port, for example under a test client. The SDK
+wildcard only matches a value that carries a port, so every name is also
+listed bare: a plain ``Host: localhost`` or ``Origin: http://localhost`` (the
+default port, or the portless value a TLS-terminating proxy forwards) would
+otherwise be rejected. Values that can never match an incoming header (``*``,
+a URL passed as a host, an origin with a path) are rejected at startup.
 
 ``HostOriginGuardMiddleware`` applies the same allow-list at the ASGI edge,
 before routing, the OAuth middleware or the stateless transport runs. The SDK
@@ -69,14 +72,27 @@ def _host_forms(value: str, port: int) -> list[str]:
       TLS-terminating proxy forwards) and ``proxy.example.com:<port>``.
     * ``proxy.example.com:*`` -> ``proxy.example.com`` and
       ``proxy.example.com:*`` (any port, or no port at all).
-    * An explicit port (``proxy.example.com:443``), ``*`` or an empty value is
-      kept as given.
+    * An explicit port (``proxy.example.com:443``) or an empty value is kept
+      as given.
+
+    Raises ``ValueError`` for values the SDK would compare literally and never
+    match: ``*`` (or any other ``*`` outside a trailing ``:*``), a URL such as
+    ``https://proxy.example.com`` (that belongs in ``allowed_origins``) and a
+    value containing ``/``.
     """
     value = value.strip()
     if not value:
         return []
-    if value == '*':
-        return [value]
+    if '*' in (value[:-2] if value.endswith(':*') else value):
+        raise ValueError(
+            f"invalid allowed host '{value}': pass a bare host name such as "
+            "'mcp.example.com' (optionally with ':port' or ':*'); '*' is not supported"
+        )
+    if '://' in value or '/' in value:
+        raise ValueError(
+            f"invalid allowed host '{value}': pass a bare host name such as "
+            "'mcp.example.com'; origin URLs belong in allowed_origins"
+        )
     if value.endswith(':*'):
         return [value[:-2], value]
     host = value
@@ -97,14 +113,39 @@ def _origin_forms(value: str, port: int) -> list[str]:
     """Return the allow-list Origin entries for one user-supplied value.
 
     A bare host name gets its ``http://`` and ``https://`` forms, both without
-    a port and with ``:<port>``; an explicit ``scheme://...`` entry is kept as
-    given.
+    a port and with ``:<port>``; an explicit ``scheme://host[:port]`` entry is
+    kept as given. ``*`` and origins carrying a path, query or fragment (the
+    SDK compares the Origin header literally, and browsers never send those)
+    raise ``ValueError``; a trailing ``/`` on an origin URL is dropped.
     """
     value = value.strip()
     if not value:
         return []
-    if value == '*' or '://' in value:
-        return [value]
+    if value == '*':
+        raise ValueError(
+            f"invalid allowed origin '{value}': list the client origins explicitly, "
+            "for example 'https://ui.example.com'"
+        )
+    if '://' in value:
+        parsed = urlsplit(value)
+        if (
+            parsed.scheme not in ('http', 'https')
+            or not parsed.hostname
+            or '@' in parsed.netloc
+            or parsed.path not in ('', '/')
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError(
+                f"invalid allowed origin '{value}': pass scheme://host[:port] with no "
+                'path, query or user info'
+            )
+        return [f'{parsed.scheme}://{parsed.netloc}']
+    if '/' in value or '*' in (value[:-2] if value.endswith(':*') else value):
+        raise ValueError(
+            f"invalid allowed origin '{value}': pass a bare host name such as "
+            "'ui.example.com' or an origin URL such as 'https://ui.example.com'"
+        )
     forms = []
     for host in _host_forms(value, port):
         forms.append(f'http://{host}')
@@ -153,23 +194,30 @@ def build_transport_security(
 ) -> TransportSecuritySettings:
     """Build DNS rebinding settings for a server bound to ``host:port``.
 
-    Defaults: the loopback names on any port (127.0.0.1, localhost, [::1]).
-    A concrete non-loopback bind address is also added. ``allowed_hosts`` and
-    ``allowed_origins`` extend the lists (e.g. when running behind a proxy
+    Defaults: the loopback names, portless and on any port (``127.0.0.1``,
+    ``localhost``, ``[::1]``; origins ``http://<name>``). A concrete
+    non-loopback bind address is also added the same way. ``allowed_hosts``
+    and ``allowed_origins`` extend the lists (e.g. when running behind a proxy
     that preserves a public Host header); a bare host name is accepted both
     as given and with ``:<port>``, and for origins under both ``http://`` and
-    ``https://``. An entry may end in ``:*`` to accept any port (or none) for
-    that name. ``resource_url`` is the OAuth resource URL; when given, its
-    host and origin are accepted as well.
+    ``https://``. An entry may end in ``:*`` to accept any port for that name.
+    ``resource_url`` is the OAuth resource URL; when given, its host and origin
+    are accepted as well.
+
+    Raises ``ValueError`` for an entry that could never match a request
+    (``*``, a URL in ``allowed_hosts``, an origin with a path).
     """
     bind = (host or '').strip()
-    hosts = [f'{name}:*' for name in LOOPBACK_HOSTNAMES]
-    origins = [f'http://{name}:*' for name in LOOPBACK_HOSTNAMES]
+    hosts = []
+    origins = []
+    for name in LOOPBACK_HOSTNAMES:
+        hosts.extend([name, f'{name}:*'])
+        origins.extend([f'http://{name}', f'http://{name}:*'])
 
     if bind and bind not in LOOPBACK_HOSTNAMES and bind not in WILDCARD_HOSTS:
         formatted = _format_bind_host(bind)
-        hosts.append(f'{formatted}:*')
-        origins.append(f'http://{formatted}:*')
+        hosts.extend([formatted, f'{formatted}:*'])
+        origins.extend([f'http://{formatted}', f'http://{formatted}:*'])
 
     for value in allowed_hosts or []:
         hosts.extend(_host_forms(value, port))

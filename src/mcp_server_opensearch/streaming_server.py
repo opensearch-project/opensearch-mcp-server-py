@@ -257,10 +257,10 @@ class MCPStarletteApp:
             lifespan=self.lifespan,
         )
         # Reject a disallowed Host/Origin before routing, OAuth and the session
-        # manager; add_middleware inserts at the front, so add this one last so
-        # it stays outside the client-name middleware.
-        app.add_middleware(HostOriginGuardMiddleware, settings=self.security_settings)
+        # manager. Starlette makes the last-added middleware the outermost one,
+        # so add the guard after the client-name middleware to keep it outside.
         app.add_middleware(ClientNameMiddleware)
+        app.add_middleware(HostOriginGuardMiddleware, settings=self.security_settings)
         app.state.oauth_config = self.oauth_config
         return app
 

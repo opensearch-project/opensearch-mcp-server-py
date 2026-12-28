@@ -6,6 +6,7 @@
 import logging
 import pytest
 import pytest_asyncio
+import sys
 from mcp_server_opensearch.streaming_server import MCPStarletteApp, create_mcp_server
 from mcp_server_opensearch.transport_security import build_transport_security
 from starlette.testclient import TestClient
@@ -28,22 +29,93 @@ class TestBuildTransportSecurity:
     def test_loopback_defaults(self):
         settings = build_transport_security('127.0.0.1', 9900)
         assert settings.enable_dns_rebinding_protection is True
-        assert settings.allowed_hosts == ['127.0.0.1:*', 'localhost:*', '[::1]:*']
+        assert settings.allowed_hosts == [
+            '127.0.0.1',
+            '127.0.0.1:*',
+            'localhost',
+            'localhost:*',
+            '[::1]',
+            '[::1]:*',
+        ]
         assert settings.allowed_origins == [
+            'http://127.0.0.1',
             'http://127.0.0.1:*',
+            'http://localhost',
             'http://localhost:*',
+            'http://[::1]',
             'http://[::1]:*',
         ]
 
     def test_concrete_bind_address_is_added(self):
         settings = build_transport_security('192.168.1.10', 9901)
+        assert '192.168.1.10' in settings.allowed_hosts
         assert '192.168.1.10:*' in settings.allowed_hosts
+        assert 'http://192.168.1.10' in settings.allowed_origins
         assert 'http://192.168.1.10:*' in settings.allowed_origins
 
     @pytest.mark.parametrize('host', ['0.0.0.0', '::'])
     def test_wildcard_bind_keeps_loopback_defaults_only(self, host):
         settings = build_transport_security(host, 9900)
-        assert settings.allowed_hosts == ['127.0.0.1:*', 'localhost:*', '[::1]:*']
+        assert settings.allowed_hosts == [
+            '127.0.0.1',
+            '127.0.0.1:*',
+            'localhost',
+            'localhost:*',
+            '[::1]',
+            '[::1]:*',
+        ]
+
+    def test_defaults_accept_portless_host_and_origin(self):
+        from mcp.server.transport_security import TransportSecurityMiddleware
+
+        # The SDK's :* wildcard needs a port, so a server on port 80 (or behind
+        # a proxy that drops the default port) receives portless Host/Origin.
+        for host, name in (('127.0.0.1', '127.0.0.1'), ('192.168.1.10', '192.168.1.10')):
+            security = TransportSecurityMiddleware(build_transport_security(host, 80))
+            assert security._validate_host(name) is True
+            assert security._validate_host(f'{name}:80') is True
+            assert security._validate_origin(f'http://{name}') is True
+            assert security._validate_origin(f'http://{name}:80') is True
+        local = TransportSecurityMiddleware(build_transport_security('127.0.0.1', 80))
+        assert local._validate_host('localhost') is True
+        assert local._validate_host('localhost:9900') is True
+        assert local._validate_origin('http://localhost') is True
+        assert local._validate_origin('https://localhost') is False
+        assert local._validate_host('evil.example') is False
+
+    @pytest.mark.parametrize(
+        'value',
+        ['*', '*.example.com', 'https://mcp.example.com', 'mcp.example.com/path'],
+    )
+    def test_unmatchable_allowed_host_is_rejected(self, value):
+        with pytest.raises(ValueError, match='allowed host'):
+            build_transport_security('127.0.0.1', 9900, allowed_hosts=[value])
+
+    @pytest.mark.parametrize(
+        'value',
+        [
+            '*',
+            'https://ui.example.com/path',
+            'https://ui.example.com/?a=1',
+            'ftp://ui.example.com',
+            'ui.example.com/',
+            '*.example.com',
+        ],
+    )
+    def test_unmatchable_allowed_origin_is_rejected(self, value):
+        with pytest.raises(ValueError, match='allowed origin'):
+            build_transport_security('127.0.0.1', 9900, allowed_origins=[value])
+
+    def test_trailing_slash_on_origin_url_is_normalized(self):
+        from mcp.server.transport_security import TransportSecurityMiddleware
+
+        settings = build_transport_security(
+            '127.0.0.1', 9900, allowed_origins=['https://ui.example.com/']
+        )
+        assert 'https://ui.example.com' in settings.allowed_origins
+        assert 'https://ui.example.com/' not in settings.allowed_origins
+        security = TransportSecurityMiddleware(settings)
+        assert security._validate_origin('https://ui.example.com') is True
 
     def test_extra_hosts_and_origins_are_normalized(self):
         settings = build_transport_security(
@@ -53,8 +125,11 @@ class TestBuildTransportSecurity:
             allowed_origins=['app.example.com', 'https://ui.example.com'],
         )
         assert settings.allowed_hosts == [
+            '127.0.0.1',
             '127.0.0.1:*',
+            'localhost',
             'localhost:*',
+            '[::1]',
             '[::1]:*',
             'mcp.example.com',
             'mcp.example.com:8080',
@@ -63,8 +138,11 @@ class TestBuildTransportSecurity:
             '[fd00::10]:8080',
         ]
         assert settings.allowed_origins == [
+            'http://127.0.0.1',
             'http://127.0.0.1:*',
+            'http://localhost',
             'http://localhost:*',
+            'http://[::1]',
             'http://[::1]:*',
             'http://app.example.com',
             'https://app.example.com',
@@ -243,6 +321,30 @@ class TestTransportSecurityEnforcement:
             bad = c.post('/mcp', headers={'host': 'evil.example'}, json=INITIALIZE_BODY)
             assert bad.status_code == 421
 
+    def test_loopback_defaults_cover_portless_host_on_port_80(self, server):
+        # With --port 80 browsers and proxies send a portless Host and Origin.
+        settings = build_transport_security('127.0.0.1', 80)
+        app = MCPStarletteApp(server, security_settings=settings).create_app()
+        with TestClient(app, base_url='http://localhost', raise_server_exceptions=False) as client:
+            response = client.post(
+                '/mcp',
+                headers={'host': 'localhost', 'origin': 'http://localhost'},
+                json=INITIALIZE_BODY,
+            )
+            assert response.status_code == 200
+            assert (
+                client.post(
+                    '/mcp', headers={'host': 'evil.example'}, json=INITIALIZE_BODY
+                ).status_code
+                == 421
+            )
+
+    def test_host_origin_guard_is_outermost_middleware(self, server):
+        settings = build_transport_security('127.0.0.1', 9900)
+        app = MCPStarletteApp(server, security_settings=settings).create_app()
+        names = [middleware.cls.__name__ for middleware in app.user_middleware]
+        assert names.index('HostOriginGuardMiddleware') < names.index('ClientNameMiddleware')
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('host', ['0.0.0.0', '::', '10.0.0.5'])
@@ -314,3 +416,16 @@ async def test_serve_adds_oauth_resource_url_to_allow_list(caplog, monkeypatch):
     assert 'mcp.example.com' in captured['settings'].allowed_hosts
     assert 'https://mcp.example.com' in captured['settings'].allowed_origins
     assert any('with OAuth enabled' in record.getMessage() for record in caplog.records)
+
+
+def test_cli_rejects_unmatchable_allow_list_entry(monkeypatch):
+    from mcp_server_opensearch import main
+
+    monkeypatch.setattr(
+        sys,
+        'argv',
+        ['opensearch-mcp-server', '--transport', 'stream', '--allowed-origin', '*'],
+    )
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 2

@@ -198,6 +198,21 @@ def main() -> None:
     logger.info('Starting MCP server...')
     cli_tool_overrides = parse_unknown_args_to_dict(unknown)
 
+    if args.transport != 'stdio':
+        # Reject allow-list entries that could never match an incoming header
+        # (e.g. --allowed-origin '*' or a trailing slash) before binding a port.
+        from .transport_security import build_transport_security
+
+        try:
+            build_transport_security(
+                args.host,
+                args.port,
+                allowed_hosts=args.allowed_hosts,
+                allowed_origins=args.allowed_origins,
+            )
+        except ValueError as error:
+            parser.error(str(error))
+
     # Import servers lazily to avoid circular imports at module load time
     from .stdio_server import serve as serve_stdio
     from .streaming_server import serve as serve_streaming
