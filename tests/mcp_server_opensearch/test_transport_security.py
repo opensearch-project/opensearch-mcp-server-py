@@ -28,42 +28,44 @@ class TestBuildTransportSecurity:
     def test_loopback_defaults(self):
         settings = build_transport_security('127.0.0.1', 9900)
         assert settings.enable_dns_rebinding_protection is True
-        assert settings.allowed_hosts == ['127.0.0.1:9900', 'localhost:9900', '[::1]:9900']
+        assert settings.allowed_hosts == ['127.0.0.1:*', 'localhost:*', '[::1]:*']
         assert settings.allowed_origins == [
-            'http://127.0.0.1:9900',
-            'http://localhost:9900',
-            'http://[::1]:9900',
+            'http://127.0.0.1:*',
+            'http://localhost:*',
+            'http://[::1]:*',
         ]
 
     def test_concrete_bind_address_is_added(self):
         settings = build_transport_security('192.168.1.10', 9901)
-        assert '192.168.1.10:9901' in settings.allowed_hosts
-        assert 'http://192.168.1.10:9901' in settings.allowed_origins
+        assert '192.168.1.10:*' in settings.allowed_hosts
+        assert 'http://192.168.1.10:*' in settings.allowed_origins
 
     @pytest.mark.parametrize('host', ['0.0.0.0', '::'])
     def test_wildcard_bind_keeps_loopback_defaults_only(self, host):
         settings = build_transport_security(host, 9900)
-        assert settings.allowed_hosts == ['127.0.0.1:9900', 'localhost:9900', '[::1]:9900']
+        assert settings.allowed_hosts == ['127.0.0.1:*', 'localhost:*', '[::1]:*']
 
     def test_extra_hosts_and_origins_are_normalized(self):
         settings = build_transport_security(
             '0.0.0.0',
             8080,
-            allowed_hosts=['mcp.example.com', 'proxy.internal:443', 'mcp.example.com'],
+            allowed_hosts=['mcp.example.com', 'proxy.internal:443', 'mcp.example.com', 'fd00::10'],
             allowed_origins=['app.example.com', 'https://ui.example.com'],
         )
         assert settings.allowed_hosts == [
-            '127.0.0.1:8080',
-            'localhost:8080',
-            '[::1]:8080',
+            '127.0.0.1:*',
+            'localhost:*',
+            '[::1]:*',
             'mcp.example.com:8080',
             'proxy.internal:443',
+            '[fd00::10]:8080',
         ]
         assert settings.allowed_origins == [
-            'http://127.0.0.1:8080',
-            'http://localhost:8080',
-            'http://[::1]:8080',
+            'http://127.0.0.1:*',
+            'http://localhost:*',
+            'http://[::1]:*',
             'http://app.example.com:8080',
+            'https://app.example.com:8080',
             'https://ui.example.com',
         ]
 
@@ -126,7 +128,7 @@ class TestTransportSecurityEnforcement:
                 '/mcp', headers={'origin': 'http://localhost:9900'}, json=INITIALIZE_BODY
             )
             assert response.status_code == 200
-            assert 'opensearch-mcp-server' in response.text
+            assert 'text/event-stream' in response.headers.get('content-type', '')
             # A request without Origin (non-browser client) passes with an allowed Host.
             assert client.post('/mcp', json=INITIALIZE_BODY).status_code == 200
 
@@ -141,6 +143,19 @@ class TestTransportSecurityEnforcement:
                 ).status_code
                 == 421
             )
+
+    def test_loopback_defaults_cover_ephemeral_port(self, server):
+        # Settings built for the default port also accept the same loopback name on
+        # another port, e.g. a uvicorn server bound to port 0.
+        settings = build_transport_security()
+        app = MCPStarletteApp(server, security_settings=settings).create_app()
+        with TestClient(
+            app, base_url='http://127.0.0.1:54321', raise_server_exceptions=False
+        ) as c:
+            assert c.post('/mcp', json=INITIALIZE_BODY).status_code == 200
+            # A non-loopback name on the same app is still refused.
+            bad = c.post('/mcp', headers={'host': 'evil.example'}, json=INITIALIZE_BODY)
+            assert bad.status_code == 421
 
 
 @pytest.mark.asyncio

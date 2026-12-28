@@ -414,7 +414,7 @@ async def test_mcp_tool_call_exchanges_token_end_to_end(exchange_server, monkeyp
                             assert not result.is_error
                             assert json.loads(result.content[0].text) == {'user': name}
         else:
-            with TestClient(app) as client:
+            with TestClient(app, base_url='http://127.0.0.1:9900') as client:
                 for name, token in tokens.items():
                     response = client.post(
                         '/mcp',

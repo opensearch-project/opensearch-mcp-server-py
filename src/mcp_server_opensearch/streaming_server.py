@@ -114,7 +114,7 @@ class MCPStarletteApp:
         The same ``security_settings`` object is passed to both the SSE and the
         Streamable HTTP transport so that Host/Origin validation applies to
         /sse, /messages/ and /mcp alike. Defaults to the loopback allow-list
-        for the default port (see ``build_transport_security``).
+        on any port (see ``build_transport_security``).
         """
         self.mcp_server = mcp_server
         self.oauth_config = oauth_config
