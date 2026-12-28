@@ -135,7 +135,8 @@ def main() -> None:
         metavar='HOST',
         help=(
             'Extra Host header value accepted by the streaming transport (repeatable). '
-            'Defaults to the loopback names on any port; a bare extra host gets :<port> '
+            'Defaults to the loopback names on any port; a bare extra host is accepted both '
+            'as given (portless, as a TLS-terminating proxy forwards it) and with :<port> '
             'appended (use name:* for any port). Use when running behind a proxy or on a LAN '
             'name.'
         ),
@@ -149,8 +150,8 @@ def main() -> None:
         help=(
             'Extra Origin header value accepted by the streaming transport (repeatable). '
             'Defaults to the loopback origins on any port; a bare entry gets http:// and '
-            'https:// forms with the port appended when omitted. Usually the origin of the '
-            'browser client talking to the server.'
+            'https:// forms, each with and without the port appended. Usually the origin of '
+            'the browser client talking to the server.'
         ),
     )
     parser.add_argument(

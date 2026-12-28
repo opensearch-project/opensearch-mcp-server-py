@@ -24,7 +24,11 @@ from mcp_server_opensearch.oauth import (
     validate_oauth_url,
 )
 from mcp_server_opensearch.server_instructions import get_server_instructions
-from mcp_server_opensearch.transport_security import WILDCARD_HOSTS, build_transport_security
+from mcp_server_opensearch.transport_security import (
+    HostOriginGuardMiddleware,
+    build_transport_security,
+    is_loopback_host,
+)
 from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -252,6 +256,10 @@ class MCPStarletteApp:
             middleware=middleware,
             lifespan=self.lifespan,
         )
+        # Reject a disallowed Host/Origin before routing, OAuth and the session
+        # manager; add_middleware inserts at the front, so add this one last so
+        # it stays outside the client-name middleware.
+        app.add_middleware(HostOriginGuardMiddleware, settings=self.security_settings)
         app.add_middleware(ClientNameMiddleware)
         app.state.oauth_config = self.oauth_config
         return app
@@ -272,15 +280,20 @@ async def serve(
     oauth_config = load_oauth_config(host, port)
     if oauth_config and mode == 'single':
         validate_oauth_url(os.getenv('OPENSEARCH_URL', '').strip(), 'OPENSEARCH_URL')
+    oauth_enabled = bool(oauth_config and oauth_config.enabled)
     security_settings = build_transport_security(
-        host, port, allowed_hosts=allowed_hosts, allowed_origins=allowed_origins
+        host,
+        port,
+        allowed_hosts=allowed_hosts,
+        allowed_origins=allowed_origins,
+        resource_url=oauth_config.resource_url if oauth_enabled else None,
     )
-    if (host or '').strip() in WILDCARD_HOSTS:
-        if oauth_config and oauth_config.enabled:
+    if not is_loopback_host(host):
+        if oauth_enabled:
             logging.warning(
                 'Streaming transport is bound to %s with OAuth enabled; only hosts in '
-                'the transport allow-list are answered (add --allowed-host/--allowed-origin '
-                'for the public names clients use).',
+                'the transport allow-list are answered (the OAuth resource URL is included; '
+                'add --allowed-host/--allowed-origin for any other public names clients use).',
                 host,
             )
         else:

@@ -211,7 +211,10 @@ def test_mismatched_key_type_rejects_token_without_server_error(
     signing_key = jwt.PyJWK.from_json(jwt.algorithms.RSAAlgorithm.to_jwk(rsa_key.public_key()))
     with patch('mcp_server_opensearch.oauth.jwt.PyJWKClient') as jwks:
         jwks.return_value.get_signing_key_from_jwt.return_value = signing_key
-        client = TestClient(MCPStarletteApp(Server('test'), oauth_config=config).create_app())
+        client = TestClient(
+            MCPStarletteApp(Server('test'), oauth_config=config).create_app(),
+            base_url='http://127.0.0.1:9900',
+        )
         response = client.request(method, path, headers={'Authorization': f'Bearer {token}'})
     assert response.status_code == status
 
@@ -342,7 +345,7 @@ def test_protected_routes(oauth_config, rsa_key, path, method, scopes, status):
 
     with patch('mcp_server_opensearch.oauth.jwt.PyJWKClient') as jwks:
         jwks.return_value.get_signing_key_from_jwt.return_value = Mock(key=rsa_key.public_key())
-        client = TestClient(handler.create_app())
+        client = TestClient(handler.create_app(), base_url='http://127.0.0.1:9900')
         response = client.request(method, path, headers=headers, follow_redirects=False)
     assert response.status_code == status
     if status != 200:

@@ -56,18 +56,60 @@ class TestBuildTransportSecurity:
             '127.0.0.1:*',
             'localhost:*',
             '[::1]:*',
+            'mcp.example.com',
             'mcp.example.com:8080',
             'proxy.internal:443',
+            '[fd00::10]',
             '[fd00::10]:8080',
         ]
         assert settings.allowed_origins == [
             'http://127.0.0.1:*',
             'http://localhost:*',
             'http://[::1]:*',
+            'http://app.example.com',
+            'https://app.example.com',
             'http://app.example.com:8080',
             'https://app.example.com:8080',
             'https://ui.example.com',
         ]
+
+    def test_wildcard_port_entry_accepts_portless_host_and_origin(self):
+        from mcp.server.transport_security import TransportSecurityMiddleware
+
+        settings = build_transport_security(
+            '0.0.0.0',
+            9900,
+            allowed_hosts=['proxy.example.com:*'],
+            allowed_origins=['proxy.example.com:*'],
+        )
+        assert 'proxy.example.com' in settings.allowed_hosts
+        assert 'https://proxy.example.com' in settings.allowed_origins
+        security = TransportSecurityMiddleware(settings)
+        # The SDK's :* pattern needs a port; the bare entry covers the portless
+        # Host/Origin a TLS-terminating proxy forwards for its 443 endpoint.
+        assert security._validate_host('proxy.example.com') is True
+        assert security._validate_host('proxy.example.com:8443') is True
+        assert security._validate_origin('https://proxy.example.com') is True
+        assert security._validate_origin('https://proxy.example.com:8443') is True
+
+    def test_oauth_resource_url_is_allowed(self):
+        from mcp.server.transport_security import TransportSecurityMiddleware
+
+        settings = build_transport_security(
+            '0.0.0.0', 9900, resource_url='https://mcp.example.com:8443'
+        )
+        assert 'mcp.example.com:8443' in settings.allowed_hosts
+        assert 'mcp.example.com' in settings.allowed_hosts
+        assert 'https://mcp.example.com:8443' in settings.allowed_origins
+        assert 'https://mcp.example.com' in settings.allowed_origins
+        security = TransportSecurityMiddleware(settings)
+        assert security._validate_host('mcp.example.com') is True
+        assert security._validate_host('mcp.example.com:8443') is True
+        assert security._validate_origin('https://mcp.example.com') is True
+
+        bare = build_transport_security('0.0.0.0', 9900, resource_url='https://mcp.example.com')
+        assert 'mcp.example.com' in bare.allowed_hosts
+        assert 'https://mcp.example.com' in bare.allowed_origins
 
 
 class TestTransportSecurityEnforcement:
@@ -144,6 +186,50 @@ class TestTransportSecurityEnforcement:
                 == 421
             )
 
+    def test_bare_allowed_host_answers_portless_host_from_tls_proxy(self, server):
+        settings = build_transport_security(
+            '0.0.0.0',
+            9900,
+            allowed_hosts=['proxy.example.com'],
+            allowed_origins=['proxy.example.com'],
+        )
+        app = MCPStarletteApp(server, security_settings=settings).create_app()
+        with TestClient(
+            app, base_url='https://proxy.example.com', raise_server_exceptions=False
+        ) as client:
+            # Portless Host and Origin, as sent through a TLS-terminating proxy.
+            response = client.post(
+                '/mcp',
+                headers={'origin': 'https://proxy.example.com'},
+                json=INITIALIZE_BODY,
+            )
+            assert response.status_code == 200
+            # The same name with the server port is still accepted.
+            assert (
+                client.post(
+                    '/mcp',
+                    headers={
+                        'host': 'proxy.example.com:9900',
+                        'origin': 'https://proxy.example.com:9900',
+                    },
+                    json=INITIALIZE_BODY,
+                ).status_code
+                == 200
+            )
+
+    def test_bad_host_on_sse_is_rejected_without_asgi_exception(self, server):
+        # The SDK SSE transport raises after answering; the guard middleware
+        # must reject first so uvicorn never logs an ASGI traceback.
+        settings = build_transport_security('127.0.0.1', 9900)
+        app = MCPStarletteApp(server, security_settings=settings).create_app()
+        with TestClient(
+            app, base_url='http://127.0.0.1:9900', raise_server_exceptions=True
+        ) as client:
+            response = client.get('/sse', headers={'host': 'evil.example'})
+            assert response.status_code == 421
+            assert response.text == 'Invalid Host header'
+            assert client.get('/sse', headers={'origin': 'http://evil.example'}).status_code == 403
+
     def test_loopback_defaults_cover_ephemeral_port(self, server):
         # Settings built for the default port also accept the same loopback name on
         # another port, e.g. a uvicorn server bound to port 0.
@@ -159,7 +245,8 @@ class TestTransportSecurityEnforcement:
 
 
 @pytest.mark.asyncio
-async def test_serve_warns_on_wildcard_bind_without_auth(caplog):
+@pytest.mark.parametrize('host', ['0.0.0.0', '::', '10.0.0.5'])
+async def test_serve_warns_on_non_loopback_bind_without_auth(caplog, host):
     from mcp_server_opensearch.streaming_server import serve
 
     mock_server = AsyncMock()
@@ -174,12 +261,13 @@ async def test_serve_warns_on_wildcard_bind_without_auth(caplog):
         patch('mcp_server_opensearch.streaming_server.load_clusters_from_yaml', return_value=None),
         caplog.at_level(logging.WARNING, logger='mcp_server_opensearch.streaming_server'),
     ):
-        await serve(host='0.0.0.0', port=9900)
+        await serve(host=host, port=9900)
     assert any('no inbound authentication' in record.getMessage() for record in caplog.records)
 
 
 @pytest.mark.asyncio
-async def test_serve_does_not_warn_on_loopback(caplog):
+@pytest.mark.parametrize('host', ['127.0.0.1', 'localhost', '::1', '[::1]'])
+async def test_serve_does_not_warn_on_loopback(caplog, host):
     from mcp_server_opensearch.streaming_server import serve
 
     mock_server = AsyncMock()
@@ -194,5 +282,35 @@ async def test_serve_does_not_warn_on_loopback(caplog):
         patch('mcp_server_opensearch.streaming_server.load_clusters_from_yaml', return_value=None),
         caplog.at_level(logging.WARNING, logger='mcp_server_opensearch.streaming_server'),
     ):
-        await serve(host='127.0.0.1', port=9900)
+        await serve(host=host, port=9900)
     assert not any('no inbound authentication' in record.getMessage() for record in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_serve_adds_oauth_resource_url_to_allow_list(caplog, monkeypatch):
+    from mcp_server_opensearch.streaming_server import serve
+
+    monkeypatch.setenv('OPENSEARCH_URL', 'https://localhost:9200')
+    captured = {}
+
+    class FakeApp:
+        def __init__(self, mcp_server, stateless=True, oauth_config=None, security_settings=None):
+            captured['settings'] = security_settings
+
+        def create_app(self):
+            return Mock()
+
+    oauth = Mock(enabled=True, resource_url='https://mcp.example.com')
+    mock_server = AsyncMock()
+    with (
+        patch('uvicorn.Server', return_value=mock_server),
+        patch('uvicorn.Config', return_value=Mock()),
+        patch('mcp_server_opensearch.streaming_server.load_oauth_config', return_value=oauth),
+        patch('mcp_server_opensearch.streaming_server.MCPStarletteApp', FakeApp),
+        patch('mcp_server_opensearch.streaming_server.create_mcp_server', new=AsyncMock()),
+        caplog.at_level(logging.WARNING, logger='mcp_server_opensearch.streaming_server'),
+    ):
+        await serve(host='0.0.0.0', port=9900)
+    assert 'mcp.example.com' in captured['settings'].allowed_hosts
+    assert 'https://mcp.example.com' in captured['settings'].allowed_origins
+    assert any('with OAuth enabled' in record.getMessage() for record in caplog.records)
