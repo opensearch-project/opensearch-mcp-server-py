@@ -10,6 +10,12 @@ is not in ``allowed_hosts`` with 421 and one whose Origin header is not in
 ``allowed_origins`` with 403. The defaults here mirror the bind address so
 that a loopback server only answers to loopback names.
 
+Host names and origins are matched case-insensitively (RFC 9110 treats the
+scheme and host as case-insensitive, while the SDK compares the header
+literally): allow-list entries are lowercased when the settings are built and
+``HostOriginGuardMiddleware`` lowercases the incoming ``Host`` and ``Origin``
+header values before the transport-level check runs.
+
 Entries ending in ``:*`` match any port (the SDK compares the host name and
 treats ``host:*`` as a port wildcard), so the defaults stay valid when the
 server listens on an ephemeral port, for example under a test client. The SDK
@@ -48,15 +54,15 @@ _GUARDED_PATHS = ('/sse', '/mcp')
 
 
 def _format_bind_host(host: str) -> str:
-    """Return the Host-header form of a bind address (IPv6 literals in brackets)."""
+    """Return the lowercase Host-header form of a bind address (IPv6 literals in brackets)."""
     if ':' in host and not host.startswith('['):
-        return f'[{host}]'
-    return host
+        return f'[{host.lower()}]'
+    return host.lower()
 
 
 def is_loopback_host(host: str) -> bool:
     """Return True when ``host`` only names the local machine."""
-    value = (host or '').strip().strip('[]')
+    value = (host or '').strip().strip('[]').lower()
     if value == 'localhost':
         return True
     try:
@@ -80,7 +86,7 @@ def _host_forms(value: str, port: int) -> list[str]:
     ``https://proxy.example.com`` (that belongs in ``allowed_origins``) and a
     value containing ``/``.
     """
-    value = value.strip()
+    value = value.strip().lower()
     if not value:
         return []
     if '*' in (value[:-2] if value.endswith(':*') else value):
@@ -140,7 +146,7 @@ def _origin_forms(value: str, port: int) -> list[str]:
                 f"invalid allowed origin '{value}': pass scheme://host[:port] with no "
                 'path, query or user info'
             )
-        return [f'{parsed.scheme}://{parsed.netloc}']
+        return [f'{parsed.scheme}://{parsed.netloc.lower()}']
     if '/' in value or '*' in (value[:-2] if value.endswith(':*') else value):
         raise ValueError(
             f"invalid allowed origin '{value}': pass a bare host name such as "
@@ -167,7 +173,7 @@ def _resource_url_forms(resource_url: str) -> tuple[list[str], list[str]]:
     hostname = parsed.hostname
     if ':' in hostname:
         hostname = f'[{hostname}]'
-    netloc = parsed.netloc
+    netloc = parsed.netloc.lower()
     hosts = [netloc]
     if hostname != netloc:
         hosts.append(hostname)
@@ -204,10 +210,14 @@ def build_transport_security(
     ``resource_url`` is the OAuth resource URL; when given, its host and origin
     are accepted as well.
 
+    Entries are lowercased (host names and scheme://host origins are
+    case-insensitive) so ``--allowed-host Proxy.Example`` matches
+    ``Host: proxy.example``.
+
     Raises ``ValueError`` for an entry that could never match a request
     (``*``, a URL in ``allowed_hosts``, an origin with a path).
     """
-    bind = (host or '').strip()
+    bind = (host or '').strip().lower()
     hosts = []
     origins = []
     for name in LOOPBACK_HOSTNAMES:
@@ -235,6 +245,32 @@ def build_transport_security(
     )
 
 
+def _lowercase_host_headers(scope: Scope) -> None:
+    """Lowercase the request's ``Host`` and ``Origin`` values in ``scope``.
+
+    The SDK compares both headers literally. Rewriting them in the shared
+    scope (before validation and before the transport's own check) makes an
+    uppercase ``Host: LOCALHOST:9900`` or ``Origin: HTTP://LocalHost:9900``
+    match the lowercased allow-list, and every downstream reader sees the same
+    normalized values. The headers are semantically case-insensitive, so the
+    request is otherwise unchanged.
+    """
+    headers = scope.get('headers')
+    if not headers:
+        return
+    normalized = []
+    changed = False
+    for name, value in headers:
+        if name.lower() in (b'host', b'origin'):
+            lowered = value.lower()
+            if lowered != value:
+                changed = True
+            value = lowered
+        normalized.append((name, value))
+    if changed:
+        scope['headers'] = normalized
+
+
 class HostOriginGuardMiddleware:
     """Reject requests with a disallowed Host or Origin header before routing.
 
@@ -255,6 +291,7 @@ class HostOriginGuardMiddleware:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """ASGI entry point: answer 421/403 for a disallowed Host/Origin, else pass through."""
         if scope['type'] == 'http' and self._is_guarded(scope.get('path', '')):
+            _lowercase_host_headers(scope)
             request = Request(scope, receive)
             error_response = await self.security.validate_request(request, is_post=False)
             if error_response is not None:

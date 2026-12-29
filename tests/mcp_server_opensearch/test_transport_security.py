@@ -151,6 +151,30 @@ class TestBuildTransportSecurity:
             'https://ui.example.com',
         ]
 
+    def test_allow_list_entries_are_lowercased(self):
+        # Host names and origins are case-insensitive; the SDK compares literally,
+        # so a mixed-case entry must be stored in lowercase to match a browser's
+        # lowercase Host/Origin header.
+        settings = build_transport_security(
+            '0.0.0.0',
+            8080,
+            allowed_hosts=['Proxy.Example', 'MCP.Example:*', 'FD00::10'],
+            allowed_origins=['https://UI.Example', 'App.Example'],
+            resource_url='https://OAuth.Example:8443',
+        )
+        assert 'proxy.example' in settings.allowed_hosts
+        assert 'proxy.example:8080' in settings.allowed_hosts
+        assert 'mcp.example' in settings.allowed_hosts
+        assert 'mcp.example:*' in settings.allowed_hosts
+        assert '[fd00::10]' in settings.allowed_hosts
+        assert 'https://ui.example' in settings.allowed_origins
+        assert 'http://app.example' in settings.allowed_origins
+        assert 'https://app.example:8080' in settings.allowed_origins
+        assert 'oauth.example:8443' in settings.allowed_hosts
+        assert 'https://oauth.example:8443' in settings.allowed_origins
+        assert not any(h != h.lower() for h in settings.allowed_hosts)
+        assert not any(o != o.lower() for o in settings.allowed_origins)
+
     def test_wildcard_port_entry_accepts_portless_host_and_origin(self):
         from mcp.server.transport_security import TransportSecurityMiddleware
 
@@ -337,6 +361,52 @@ class TestTransportSecurityEnforcement:
                     '/mcp', headers={'host': 'evil.example'}, json=INITIALIZE_BODY
                 ).status_code
                 == 421
+            )
+
+    def test_host_and_origin_match_case_insensitively(self, server):
+        # RFC 9110: scheme and host are case-insensitive. A mixed-case
+        # --allowed-host/--allowed-origin entry must match the lowercase header
+        # a browser sends, and an uppercase incoming header must match too.
+        with self._client(
+            server,
+            host='0.0.0.0',
+            allowed_hosts=['Proxy.Example'],
+            allowed_origins=['https://UI.Example'],
+        ) as client:
+            response = client.post(
+                '/mcp',
+                headers={'host': 'proxy.example:9900', 'origin': 'https://ui.example'},
+                json=INITIALIZE_BODY,
+            )
+            assert response.status_code == 200
+            response = client.post(
+                '/mcp',
+                headers={'host': 'PROXY.EXAMPLE:9900', 'origin': 'https://Ui.Example'},
+                json=INITIALIZE_BODY,
+            )
+            assert response.status_code == 200
+        # Loopback defaults accept an uppercase header as well...
+        with self._client(server) as client:
+            response = client.post(
+                '/mcp',
+                headers={'host': 'LOCALHOST:9900', 'origin': 'HTTP://LocalHost:9900'},
+                json=INITIALIZE_BODY,
+            )
+            assert response.status_code == 200
+            # ...and a disallowed name is still rejected whatever its case.
+            assert (
+                client.post(
+                    '/mcp', headers={'host': 'EVIL.EXAMPLE:9900'}, json=INITIALIZE_BODY
+                ).status_code
+                == 421
+            )
+            assert (
+                client.post(
+                    '/mcp',
+                    headers={'origin': 'HTTP://EVIL.EXAMPLE'},
+                    json=INITIALIZE_BODY,
+                ).status_code
+                == 403
             )
 
     def test_host_origin_guard_is_outermost_middleware(self, server):
