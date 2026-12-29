@@ -85,6 +85,16 @@ def _wire(result):
     return result.model_dump(by_alias=True, exclude_none=True, mode='json')
 
 
+def _without_error_data(out):
+    """Drop the structured error (#361), which the inline handlers did not return."""
+    stripped = []
+    for item in out:
+        if isinstance(item, dict) and set(item.get('structuredContent', {})) == {'error'}:
+            item = {k: v for k, v in item.items() if k != 'structuredContent'}
+        stripped.append(item)
+    return stripped
+
+
 @pytest.fixture(autouse=True)
 def single_mode(monkeypatch):
     from mcp_server_opensearch import global_state
@@ -130,7 +140,7 @@ class TestParityWithInlineHandlers:
         tools = _registry()
         new = await _exchange(build_handlers(tools), tools, CALLS)
         old = await _exchange(_reference_handlers(tools), tools, CALLS)
-        assert new == old
+        assert _without_error_data(new) == old
         assert [t['meta'] for t in new[0]] == [
             {'category': 'core_tools'},
             {'category': 'core_tools'},
@@ -144,7 +154,9 @@ class TestParityWithInlineHandlers:
         tools['SearchIndexTool']['display_name'] = 'FindDocs'
         calls = [('FindDocs', {'index': 'logs'}), ('SearchIndexTool', {})]
         new = await _exchange(build_handlers(tools), tools, calls)
-        assert new == await _exchange(_reference_handlers(tools), tools, calls)
+        assert _without_error_data(new) == await _exchange(
+            _reference_handlers(tools), tools, calls
+        )
         assert [t['name'] for t in new[0]] == ['FindDocs', 'ListIndexTool', 'NoCategoryTool']
         assert new[2]['content'] == [{'type': 'text', 'text': 'hits'}]
 
@@ -153,7 +165,9 @@ class TestParityWithInlineHandlers:
         tools = _registry()
         tools['SearchIndexTool']['function'].side_effect = RuntimeError('boom')
         new = await _exchange(build_handlers(tools), tools, CALLS[:1])
-        assert new == await _exchange(_reference_handlers(tools), tools, CALLS[:1])
+        assert _without_error_data(new) == await _exchange(
+            _reference_handlers(tools), tools, CALLS[:1]
+        )
         assert new[2]['content'] == [{'type': 'text', 'text': 'boom'}]
         assert new[2]['isError'] is True
 
@@ -165,7 +179,9 @@ class TestParityWithInlineHandlers:
             AsyncMock(side_effect=RuntimeError('executor')),
         ):
             new = await _exchange(build_handlers(tools), tools, CALLS[:1])
-            assert new == await _exchange(_reference_handlers(tools), tools, CALLS[:1])
+            assert _without_error_data(new) == await _exchange(
+                _reference_handlers(tools), tools, CALLS[:1]
+            )
         assert new[2]['content'] == [{'type': 'text', 'text': 'executor'}]
         assert new[2]['isError'] is True
 
@@ -182,7 +198,9 @@ class TestParityWithInlineHandlers:
     async def test_http_request_requirement(self, required):
         tools = _registry()
         new = await _exchange(build_handlers(tools, required), tools, CALLS[:1])
-        assert new == await _exchange(_reference_handlers(tools, required), tools, CALLS[:1])
+        assert _without_error_data(new) == await _exchange(
+            _reference_handlers(tools, required), tools, CALLS[:1]
+        )
         text = new[2]['content'][0]['text']
         if required:
             assert text == 'OAuth tool calls require an authenticated HTTP request'

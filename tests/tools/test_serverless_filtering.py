@@ -220,6 +220,12 @@ class TestCallTimeGuard:
             result = await execute_tool('ClusterHealthTool', {}, enabled)
         assert result.is_error is True
         assert 'Serverless' in result.content[0].text
+        assert result.structured_content == {
+            'error': {
+                'exception_type': 'ServerlessUnsupportedToolError',
+                'message': result.content[0].text,
+            }
+        }
         fn.assert_not_awaited()
 
     @pytest.mark.asyncio

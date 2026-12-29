@@ -15,6 +15,20 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+def tool_error_data(
+    exception_type: str, message: str, status_code: int | None = None
+) -> dict[str, object]:
+    """Return the ``json_data`` of a failed tool call.
+
+    structuredContent is always the result's ``json_data``: this ``{'error': {...}}`` on
+    failure, the tool's parsed response on success.
+    """
+    error: dict[str, object] = {'exception_type': exception_type, 'message': message}
+    if status_code is not None:
+        error['status_code'] = status_code
+    return {'error': error}
+
+
 def log_tool_error(
     tool_name: str,
     exception: Exception,
@@ -36,7 +50,8 @@ def log_tool_error(
 
     Returns:
         list[dict]: MCP-format error response
-                    [{'type': 'text', 'text': 'Error ...'}].
+                    [{'type': 'text', 'text': 'Error ...', 'is_error': True,
+                      'json_data': {'error': {...}}}].
     """
     error_text = f'Error {operation}: {exception}' if operation else f'Error: {exception}'
     exception_type = type(exception).__name__
@@ -88,4 +103,11 @@ def log_tool_error(
         extra=log_extra,
     )
 
-    return [{'type': 'text', 'text': error_text, 'is_error': True}]
+    return [
+        {
+            'type': 'text',
+            'text': error_text,
+            'is_error': True,
+            'json_data': tool_error_data(exception_type, error_text, status_code),
+        }
+    ]
