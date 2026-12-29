@@ -37,7 +37,7 @@ def test_bedrock_converse_via_ci_role():
     except ClientError as exc:
         print("bedrock list error:", exc.response.get("Error", {}).get("Code"),
               str(exc.response.get("Error", {}).get("Message"))[:200])
-        pytest.skip("Bedrock model catalog is not readable from this role")
+        raise AssertionError("Bedrock model catalog is not readable from this role")
 
     assert model_ids, "no Anthropic or OpenAI foundation models are available"
 
