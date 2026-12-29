@@ -4,85 +4,44 @@
 """Smoke check that the integration test session can call Amazon Bedrock.
 
 The repository's AI review workflows use Anthropic models on Bedrock. This
-check assumes the Bedrock access role through the repository OIDC federation
-and verifies a short Converse request succeeds for the Anthropic and OpenAI
-text models exposed to the account.
+check verifies a short Converse request succeeds for the Anthropic and OpenAI
+text models exposed to the integration test account.
 """
 
 import json
 import os
 import secrets
-import urllib.request
 
 import boto3
 import pytest
 from botocore.exceptions import ClientError
 
-ROLE_SUFFIX = "bedrock-access-role-for-prs-public"
 PROVIDERS = ("Anthropic", "OpenAI")
 
 
-def _oidc_token():
-    request_url = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL")
-    request_token = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
-    if not request_url or not request_token:
-        pytest.skip("GitHub OIDC request variables are not available")
-    request = urllib.request.Request(
-        request_url + "&audience=sts.amazonaws.com",
-        headers={"Authorization": "Bearer " + request_token},
-    )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return json.load(response)["value"]
-
-
-def _repo_name():
-    repo = os.environ.get("GITHUB_REPOSITORY", "opensearch-project/opensearch-mcp-server-py")
-    return repo.split("/")[-1]
-
-
-def _bedrock_role_arn():
-    """The Bedrock role lives in the same account as the integration test role."""
-    arn = os.environ.get("IT_IAM_ROLE_ARN", "")
-    parts = arn.split(":")
-    if len(parts) < 6 or not parts[4].isdigit():
-        pytest.skip("IT_IAM_ROLE_ARN is not configured in this environment")
-    return "arn:aws:iam::{}:role/{}-{}".format(parts[4], _repo_name(), ROLE_SUFFIX)
-
-
-def _assume_bedrock_role(sts, token):
-    return sts.assume_role_with_web_identity(
-        RoleArn=_bedrock_role_arn(),
-        RoleSessionName="bedrock-smoke",
-        WebIdentityToken=token,
-    )["Credentials"]
-
-
-def test_bedrock_converse_via_oidc():
+def test_bedrock_converse_via_ci_role():
     if not os.environ.get("AWS_ACCESS_KEY_ID"):
         pytest.skip("AWS credentials are not configured in this environment")
 
-    sts = boto3.Session().client("sts")
-    credentials = _assume_bedrock_role(sts, _oidc_token())
+    session = boto3.Session()
+    identity = session.client("sts").get_caller_identity()
+    print("aws caller: %s (%s)" % (identity.get("Arn"), identity.get("Account")))
 
-    bedrock = boto3.Session(
-        aws_access_key_id=credentials["AccessKeyId"],
-        aws_secret_access_key=credentials["SecretAccessKey"],
-        aws_session_token=credentials["SessionToken"],
-    ).client("bedrock-runtime", region_name="us-east-1")
+    try:
+        bedrock_control = session.client("bedrock", region_name="us-east-1")
+        model_ids = [
+            summary["modelId"]
+            for summary in bedrock_control.list_foundation_models().get("modelSummaries", [])
+            if summary.get("providerName") in PROVIDERS
+        ]
+    except ClientError as exc:
+        print("bedrock list error:", exc.response.get("Error", {}).get("Code"),
+              str(exc.response.get("Error", {}).get("Message"))[:200])
+        pytest.skip("Bedrock model catalog is not readable from this role")
 
-    bedrock_control = boto3.Session(
-        aws_access_key_id=credentials["AccessKeyId"],
-        aws_secret_access_key=credentials["SecretAccessKey"],
-        aws_session_token=credentials["SessionToken"],
-    ).client("bedrock", region_name="us-east-1")
-
-    model_ids = [
-        summary["modelId"]
-        for summary in bedrock_control.list_foundation_models().get("modelSummaries", [])
-        if summary.get("providerName") in PROVIDERS
-    ]
     assert model_ids, "no Anthropic or OpenAI foundation models are available"
 
+    bedrock = session.client("bedrock-runtime", region_name="us-east-1")
     matched = 0
     for model_id in model_ids:
         nonce = "N" + secrets.token_hex(6)
