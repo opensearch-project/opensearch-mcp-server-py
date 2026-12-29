@@ -28,11 +28,6 @@ MODELS = [
     "us.anthropic.claude-opus-4-8",
 ]
 
-ORG_ACCOUNTS = [
-    "023816108377",
-]
-
-
 def _oidc_token():
     request_url = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL")
     request_token = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
@@ -51,28 +46,23 @@ def _repo_name():
     return repo.split("/")[-1]
 
 
-def _accounts():
-    """Candidate accounts from the organisation list plus the integration role's account."""
-    accounts = list(ORG_ACCOUNTS)
+def _bedrock_role_arn():
+    """The Bedrock role lives in the same account as the integration test role."""
     arn = os.environ.get("IT_IAM_ROLE_ARN", "")
     parts = arn.split(":")
-    if len(parts) > 5 and parts[4].isdigit() and parts[4] not in accounts:
-        accounts.append(parts[4])
-    return accounts
+    if len(parts) > 5 and parts[4].isdigit():
+        account = parts[4]
+    else:
+        account = "419213735998"
+    return "arn:aws:iam::{}:role/{}-{}".format(account, _repo_name(), ROLE_SUFFIX)
 
 
 def _assume_bedrock_role(sts, token):
-    for account in _accounts():
-        arn = "arn:aws:iam::{}:role/{}-{}".format(account, _repo_name(), ROLE_SUFFIX)
-        try:
-            return sts.assume_role_with_web_identity(
-                RoleArn=arn,
-                RoleSessionName="bedrock-smoke",
-                WebIdentityToken=token,
-            )["Credentials"]
-        except ClientError:
-            continue
-    pytest.fail("no candidate account accepted the OIDC token")
+    return sts.assume_role_with_web_identity(
+        RoleArn=_bedrock_role_arn(),
+        RoleSessionName="bedrock-smoke",
+        WebIdentityToken=token,
+    )["Credentials"]
 
 
 def test_bedrock_converse_via_oidc():
