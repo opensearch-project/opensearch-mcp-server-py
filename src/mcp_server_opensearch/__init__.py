@@ -128,6 +128,33 @@ def main() -> None:
         '--port', type=int, default=9900, help='Port to listen on (streaming only)'
     )
     parser.add_argument(
+        '--allowed-host',
+        dest='allowed_hosts',
+        action='append',
+        default=[],
+        metavar='HOST',
+        help=(
+            'Extra Host header value accepted by the streaming transport (repeatable). '
+            'Defaults to the loopback names on any port; a bare extra host is accepted both '
+            'as given (portless, as a TLS-terminating proxy forwards it) and with :<port> '
+            'appended (use name:* for any port). Use when running behind a proxy or on a LAN '
+            'name.'
+        ),
+    )
+    parser.add_argument(
+        '--allowed-origin',
+        dest='allowed_origins',
+        action='append',
+        default=[],
+        metavar='ORIGIN',
+        help=(
+            'Extra Origin header value accepted by the streaming transport (repeatable). '
+            'Defaults to the loopback origins on any port; a bare entry gets http:// and '
+            'https:// forms, each with and without the port appended. Usually the origin of '
+            'the browser client talking to the server.'
+        ),
+    )
+    parser.add_argument(
         '--mode',
         choices=['single', 'multi'],
         default=os.getenv('OPENSEARCH_MODE', 'single'),
@@ -171,6 +198,21 @@ def main() -> None:
     logger.info('Starting MCP server...')
     cli_tool_overrides = parse_unknown_args_to_dict(unknown)
 
+    if args.transport != 'stdio':
+        # Reject allow-list entries that could never match an incoming header
+        # (e.g. --allowed-origin '*' or a trailing slash) before binding a port.
+        from .transport_security import build_transport_security
+
+        try:
+            build_transport_security(
+                args.host,
+                args.port,
+                allowed_hosts=args.allowed_hosts,
+                allowed_origins=args.allowed_origins,
+            )
+        except ValueError as error:
+            parser.error(str(error))
+
     # Import servers lazily to avoid circular imports at module load time
     from .stdio_server import serve as serve_stdio
     from .streaming_server import serve as serve_streaming
@@ -194,6 +236,8 @@ def main() -> None:
                 profile=args.profile,
                 config_file_path=args.config_file_path,
                 cli_tool_overrides=cli_tool_overrides,
+                allowed_hosts=args.allowed_hosts,
+                allowed_origins=args.allowed_origins,
             )
         )
 

@@ -193,7 +193,7 @@ class TestMCPStarletteApp:
         app_handler.session_manager.handle_request = fake_handle_request
         app = app_handler.create_app()
         app.router.lifespan_context = None  # skip the real session manager startup
-        client = TestClient(app)
+        client = TestClient(app, base_url='http://127.0.0.1:9900')
 
         for method in ('GET', 'POST', 'DELETE'):
             response = client.request(method, '/mcp', follow_redirects=False)
@@ -220,9 +220,9 @@ class TestMCPStarletteApp:
         paths = [route.path for route in app.routes]
 
         assert '/.well-known/oauth-protected-resource/mcp/' in paths
-        assert len(app.user_middleware) == 3
+        assert len(app.user_middleware) == 4
 
-        with TestClient(app) as client:
+        with TestClient(app, base_url='http://127.0.0.1:9900') as client:
             health_response = client.get('/health')
             assert health_response.status_code == 200
 

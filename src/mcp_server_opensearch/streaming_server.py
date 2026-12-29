@@ -12,6 +12,7 @@ from mcp.server.auth.middleware.bearer_auth import BearerAuthBackend, RequireAut
 from mcp.server.auth.routes import build_resource_metadata_url, create_protected_resource_routes
 from mcp.server.sse import SseServerTransport
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp_server_opensearch.client_context import ClientNameMiddleware
 from mcp_server_opensearch.clusters_information import load_clusters_from_yaml
 from mcp_server_opensearch.global_state import set_config_file_path, set_mode, set_profile
@@ -23,6 +24,11 @@ from mcp_server_opensearch.oauth import (
     validate_oauth_url,
 )
 from mcp_server_opensearch.server_instructions import get_server_instructions
+from mcp_server_opensearch.transport_security import (
+    HostOriginGuardMiddleware,
+    build_transport_security,
+    is_loopback_host,
+)
 from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -105,16 +111,25 @@ class MCPStarletteApp:
         mcp_server: Server,
         stateless: bool = True,
         oauth_config: OAuthConfig | None = None,
+        security_settings: TransportSecuritySettings | None = None,
     ):
-        """Initialize the MCP Starlette application."""
+        """Initialize the MCP Starlette application.
+
+        The same ``security_settings`` object is passed to both the SSE and the
+        Streamable HTTP transport so that Host/Origin validation applies to
+        /sse, /messages/ and /mcp alike. Defaults to the loopback allow-list
+        on any port (see ``build_transport_security``).
+        """
         self.mcp_server = mcp_server
         self.oauth_config = oauth_config
-        self.sse = SseServerTransport('/messages/')
+        self.security_settings = security_settings or build_transport_security()
+        self.sse = SseServerTransport('/messages/', security_settings=self.security_settings)
         self.session_manager = StreamableHTTPSessionManager(
             app=self.mcp_server,
             event_store=None,
             json_response=False,
             stateless=stateless,
+            security_settings=self.security_settings,
         )
 
     async def handle_sse(self, request: Request) -> Response:
@@ -241,7 +256,11 @@ class MCPStarletteApp:
             middleware=middleware,
             lifespan=self.lifespan,
         )
+        # Reject a disallowed Host/Origin before routing, OAuth and the session
+        # manager. Starlette makes the last-added middleware the outermost one,
+        # so add the guard after the client-name middleware to keep it outside.
         app.add_middleware(ClientNameMiddleware)
+        app.add_middleware(HostOriginGuardMiddleware, settings=self.security_settings)
         app.state.oauth_config = self.oauth_config
         return app
 
@@ -254,15 +273,47 @@ async def serve(
     config_file_path: str = '',
     cli_tool_overrides: dict | None = None,
     stateless: bool = True,
+    allowed_hosts: list[str] | None = None,
+    allowed_origins: list[str] | None = None,
 ) -> None:
     """Start the MCP server in streaming HTTP mode."""
     oauth_config = load_oauth_config(host, port)
     if oauth_config and mode == 'single':
         validate_oauth_url(os.getenv('OPENSEARCH_URL', '').strip(), 'OPENSEARCH_URL')
+    oauth_enabled = bool(oauth_config and oauth_config.enabled)
+    security_settings = build_transport_security(
+        host,
+        port,
+        allowed_hosts=allowed_hosts,
+        allowed_origins=allowed_origins,
+        resource_url=oauth_config.resource_url if oauth_enabled else None,
+    )
+    if not is_loopback_host(host):
+        if oauth_enabled:
+            logging.warning(
+                'Streaming transport is bound to %s with OAuth enabled; only hosts in '
+                'the transport allow-list are answered (the OAuth resource URL is included; '
+                'add --allowed-host/--allowed-origin for any other public names clients use).',
+                host,
+            )
+        else:
+            logging.warning(
+                'Streaming transport is bound to %s with no inbound authentication: '
+                'any client that can reach this port gets unauthenticated MCP access. '
+                'Host/Origin validation only accepts %s unless --allowed-host/--allowed-origin '
+                'are passed.',
+                host,
+                ', '.join(security_settings.allowed_hosts),
+            )
     mcp_server = await create_mcp_server(
         mode, profile, config_file_path, cli_tool_overrides, oauth_config
     )
-    app_handler = MCPStarletteApp(mcp_server, stateless=stateless, oauth_config=oauth_config)
+    app_handler = MCPStarletteApp(
+        mcp_server,
+        stateless=stateless,
+        oauth_config=oauth_config,
+        security_settings=security_settings,
+    )
     app = app_handler.create_app()
 
     config = uvicorn.Config(

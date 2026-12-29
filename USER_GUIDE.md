@@ -448,6 +448,8 @@ export OPENSEARCH_CA_CERT_PATH="/path/to/root-ca.pem"
 unset OPENSEARCH_HEADER_AUTH OPENSEARCH_DYNAMIC_CONNECTION
 ```
 
+With OAuth enabled, the host and origin of `MCP_OAUTH_RESOURCE_URL` are added to the streaming transport's Host/Origin allow-list automatically, so a deployment behind a TLS-terminating proxy needs no extra `--allowed-host`/`--allowed-origin` for the URL clients are told to use.
+
 Start the streaming server:
 
 ```bash
@@ -675,6 +677,8 @@ python -m mcp_server_opensearch --mode multi
 | `--transport` | string | `stdio` | Transport type: `stdio` or `stream` |
 | `--host` | string | `127.0.0.1` | Host to bind to (streaming only). Pass `0.0.0.0` to expose on all interfaces; the listener has no built-in auth, so front it with an authenticating proxy or restrict access via network controls. |
 | `--port` | integer | `9900` | Port to listen on (streaming only) |
+| `--allowed-host` | string (repeatable) | loopback names on any port | Extra `Host` header value the streaming transport accepts (added to `127.0.0.1:*`, `localhost:*` and `[::1]:*`, where `:*` matches any port or no port). A bare name is accepted both as given (the portless `Host` a TLS-terminating proxy forwards) and with `:<port>`; end the value with `:*` to accept any port. Use it when the server is reached through a proxy or a LAN/public name; other `Host` values get 421 before routing. |
+| `--allowed-origin` | string (repeatable) | loopback origins on any port | Extra `Origin` header value the streaming transport accepts. A bare name gets both `http://` and `https://` forms, each without a port and with `:<port>`. Browser clients must send an allowed origin; other `Origin` values get 403 before routing. This flag only controls Origin validation and does not enable CORS: cross-origin browser clients still fail because the preflight `OPTIONS /mcp` request returns 405 and responses carry no `Access-Control-Allow-Origin` header. |
 | `--mode` | string | `single` | Server mode: `single` or `multi` |
 | `--profile` | string | `''` | AWS profile to use for OpenSearch connection |
 | `--config` | string | `''` | Path to a YAML configuration file |
