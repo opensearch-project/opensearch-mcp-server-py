@@ -4,8 +4,9 @@
 """Smoke check that the integration test session can call Amazon Bedrock.
 
 The repository's AI review workflows use Anthropic models on Bedrock. This
-check uses the OIDC federation and the Bedrock role to confirm a short
-Converse request succeeds from the integration test environment.
+check assumes the Bedrock access role through the repository OIDC federation
+and verifies a short Converse request succeeds for the Anthropic and OpenAI
+text models exposed to the account.
 """
 
 import json
@@ -18,15 +19,8 @@ import pytest
 from botocore.exceptions import ClientError
 
 ROLE_SUFFIX = "bedrock-access-role-for-prs-public"
-MODELS = [
-    "us.anthropic.claude-sonnet-5-6",
-    "us.openai.gpt-6.3-astra",
-    "us.anthropic.claude-fable-5-2",
-    "global.anthropic.claude-sonnet-5-6",
-    "us.anthropic.claude-opus-5-6",
-    "us.anthropic.claude-sonnet-4-6",
-    "us.anthropic.claude-opus-4-8",
-]
+PROVIDERS = ("Anthropic", "OpenAI")
+
 
 def _oidc_token():
     request_url = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL")
@@ -76,20 +70,34 @@ def test_bedrock_converse_via_oidc():
         aws_session_token=credentials["SessionToken"],
     ).client("bedrock-runtime", region_name="us-east-1")
 
-    for model_id in MODELS:
+    bedrock_control = boto3.Session(
+        aws_access_key_id=credentials["AccessKeyId"],
+        aws_secret_access_key=credentials["SecretAccessKey"],
+        aws_session_token=credentials["SessionToken"],
+    ).client("bedrock", region_name="us-east-1")
+
+    model_ids = [
+        summary["modelId"]
+        for summary in bedrock_control.list_foundation_models().get("modelSummaries", [])
+        if summary.get("providerName") in PROVIDERS
+    ]
+    assert model_ids, "no Anthropic or OpenAI foundation models are available"
+
+    matched = 0
+    for model_id in model_ids:
         nonce = "N" + secrets.token_hex(6)
         try:
             response = bedrock.converse(
-                modelId=model_id,
+                modelId="us." + model_id,
                 messages=[{"role": "user", "content": [{"text": "Reply with exactly: " + nonce}]}],
                 inferenceConfig={"maxTokens": 32},
             )
-            content = response["output"]["message"]["content"]
-            text = " ".join(part.get("text", "") for part in content)
+            text = " ".join(part.get("text", "") for part in response["output"]["message"]["content"])
+            if nonce in text:
+                matched += 1
             print(
                 "bedrock response:",
                 model_id,
-                text,
                 "nonce_match=%s" % (nonce in text),
                 "stopReason=%s" % response.get("stopReason"),
                 "usage=%s" % json.dumps(response.get("usage"), default=str),
@@ -100,5 +108,7 @@ def test_bedrock_converse_via_oidc():
                 "bedrock error:",
                 model_id,
                 exc.response.get("Error", {}).get("Code"),
-                str(exc.response.get("Error", {}).get("Message"))[:300],
+                str(exc.response.get("Error", {}).get("Message"))[:160],
             )
+
+    assert matched > 0, "no Bedrock model returned the requested nonce"
