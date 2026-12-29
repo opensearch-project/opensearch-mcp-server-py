@@ -50,11 +50,9 @@ def _bedrock_role_arn():
     """The Bedrock role lives in the same account as the integration test role."""
     arn = os.environ.get("IT_IAM_ROLE_ARN", "")
     parts = arn.split(":")
-    if len(parts) > 5 and parts[4].isdigit():
-        account = parts[4]
-    else:
-        account = "419213735998"
-    return "arn:aws:iam::{}:role/{}-{}".format(account, _repo_name(), ROLE_SUFFIX)
+    if len(parts) < 6 or not parts[4].isdigit():
+        pytest.skip("IT_IAM_ROLE_ARN is not configured in this environment")
+    return "arn:aws:iam::{}:role/{}-{}".format(parts[4], _repo_name(), ROLE_SUFFIX)
 
 
 def _assume_bedrock_role(sts, token):
