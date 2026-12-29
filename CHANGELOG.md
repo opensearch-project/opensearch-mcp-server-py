@@ -17,6 +17,7 @@ Inspired from [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 - Bound `mcp` to `>=2.0.0,<2.5`, since MCP Apps handshake gating uses its provisional server middleware API ([#382](https://github.com/opensearch-project/opensearch-mcp-server-py/pull/382))
 
 ### Fixed
+- Log the exception type of a `PPLQueryTool` error as `root_cause`. The SQL/PPL plugin's error has no `root_cause` list, so a failed PPL query was logged only as `TransportError` with its status code; the error's `type` (such as `SemanticCheckException`) is now used when there is no root cause, and its `reason` and `details` are not logged ([#PR](https://github.com/opensearch-project/opensearch-mcp-server-py/pull/PR))
 - Fix CVEs by requiring `httpx2>=2.12.0`, `httpcore2>=2.10.0`, `multidict>=6.9.1`, `opentelemetry-api>=1.45.2` and `pydantic>=2.14.2`, and sync the `uv.lock` ([#356](https://github.com/opensearch-project/opensearch-mcp-server-py/pull/356))
 - Send the `body` of `GenericOpenSearchApiTool` for GET and DELETE requests as well as POST, PUT and PATCH. It was silently dropped for GET and DELETE, so a `GET /index/_search` was sent without its query body ([#353](https://github.com/opensearch-project/opensearch-mcp-server-py/pull/353))
 - Send boolean `query_params` of `GenericOpenSearchApiTool` as lowercase `true`/`false` instead of Python's `True`/`False`, which OpenSearch rejects with a 400 ([#320](https://github.com/opensearch-project/opensearch-mcp-server-py/pull/320))
