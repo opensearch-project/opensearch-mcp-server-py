@@ -224,7 +224,9 @@ class TestTools:
         """The _resolve/index fallback lists closed indices as well as open ones."""
         from opensearchpy.exceptions import AuthorizationException
 
-        self.mock_client.cat.indices.side_effect = AuthorizationException(403, 'security_exception')
+        self.mock_client.cat.indices.side_effect = AuthorizationException(
+            403, 'security_exception'
+        )
         self.mock_client.indices.resolve_index = AsyncMock(
             return_value={
                 'indices': [
