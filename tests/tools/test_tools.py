@@ -333,6 +333,26 @@ class TestTools:
         )
 
     @pytest.mark.asyncio
+    async def test_search_index_tool_csv_reports_total_hits_for_count_only_search(self):
+        """CSV mode reports the total hit count for a size=0 search."""
+        mock_results = {'hits': {'total': {'value': 66, 'relation': 'eq'}, 'hits': []}}
+        self.mock_client.search.return_value = mock_results
+        args = self.SearchIndexArgs(
+            index='orders',
+            query_dsl={'query': {'match_all': {}}},
+            format='csv',
+            size=0,
+            opensearch_cluster_name='',
+        )
+        result = await self._search_index_tool(args)
+        assert len(result) == 1
+        assert 'Total hits: 66 (eq), showing 0' in result[0]['text']
+        assert 'No search results to convert' not in result[0]['text']
+        self.mock_client.search.assert_called_once_with(
+            index='orders', body={'query': {'match_all': {}}, 'size': 0}
+        )
+
+    @pytest.mark.asyncio
     async def test_search_index_tool_error(self):
         """Test search_index_tool exception handling."""
         # Setup

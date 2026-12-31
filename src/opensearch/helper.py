@@ -642,6 +642,27 @@ async def search_experiments(args: SearchExperimentsArgs) -> json:
     return await _srw_search(args, 'experiments')
 
 
+def _format_total_hits(search_results: dict) -> str | None:
+    """Summarize hits.total and the number of hits included in the response."""
+    hits_section = search_results.get('hits')
+    if not isinstance(hits_section, dict):
+        return None
+
+    total = hits_section.get('total')
+    if isinstance(total, dict):
+        value = total.get('value')
+        relation = total.get('relation')
+    else:
+        value = total
+        relation = None
+    if value is None:
+        return None
+
+    relation_suffix = f' ({relation})' if relation else ''
+    shown = len(hits_section.get('hits') or [])
+    return f'Total hits: {value}{relation_suffix}, showing {shown}'
+
+
 def convert_search_results_to_csv(search_results: dict) -> str:
     """Convert OpenSearch search results to CSV format.
 
@@ -654,22 +675,32 @@ def convert_search_results_to_csv(search_results: dict) -> str:
     if not search_results:
         return 'No search results to convert'
 
-    has_hits = 'hits' in search_results and search_results['hits']['hits']
+    hits_section = search_results.get('hits') or {}
+    hits = hits_section.get('hits') or []
+    has_hits = bool(hits)
     has_aggregations = 'aggregations' in search_results
+    total_line = _format_total_hits(search_results)
 
     # Handle aggregations-only queries
     if has_aggregations and not has_hits:
-        return json.dumps(search_results['aggregations'], separators=(',', ':'))
+        aggregations_json = json.dumps(search_results['aggregations'], separators=(',', ':'))
+        return f'{total_line}\n\n{aggregations_json}' if total_line else aggregations_json
 
     # Handle hits-only queries
     if has_hits and not has_aggregations:
-        return _convert_hits_to_csv(search_results['hits']['hits'])
+        hits_csv = _convert_hits_to_csv(hits)
+        return f'{total_line}\n{hits_csv}' if total_line else hits_csv
 
     # Handle queries with both hits and aggregations
     if has_hits and has_aggregations:
-        hits_csv = _convert_hits_to_csv(search_results['hits']['hits'])
+        hits_csv = _convert_hits_to_csv(hits)
         aggregations_json = json.dumps(search_results['aggregations'], separators=(',', ':'))
-        return f'SEARCH HITS:\n{hits_csv}\n\nAGGREGATIONS:\n{aggregations_json}'
+        body = f'SEARCH HITS:\n{hits_csv}\n\nAGGREGATIONS:\n{aggregations_json}'
+        return f'{total_line}\n\n{body}' if total_line else body
+
+    # Count-only queries (e.g. size=0): report the total instead of claiming there are no results
+    if total_line:
+        return total_line
 
     return 'No search results to convert'
 

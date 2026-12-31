@@ -470,9 +470,44 @@ class TestOpenSearchHelper:
         }
 
         result = convert_search_results_to_csv(search_results)
+        assert result.startswith('Total hits: 2 (eq), showing 2\n')
         assert '_id,_index,_score,category,name,price' in result
         assert '1,products,1.5,electronics,Laptop,999.99' in result
         assert '2,products,1.2,electronics,Phone,599.99' in result
+
+    def test_convert_search_results_to_csv_reports_total_hits(self):
+        """CSV output keeps hits.total, including for count-only searches (size=0)."""
+        import importlib.util
+        import os
+
+        spec = importlib.util.spec_from_file_location(
+            'helper', os.path.join(os.path.dirname(__file__), '../../src/opensearch/helper.py')
+        )
+        helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(helper)
+        convert_search_results_to_csv = helper.convert_search_results_to_csv
+
+        count_only = {'hits': {'total': {'value': 66, 'relation': 'eq'}, 'hits': []}}
+        result = convert_search_results_to_csv(count_only)
+        assert result == 'Total hits: 66 (eq), showing 0'
+        assert 'No search results to convert' not in result
+
+        page = {
+            'hits': {
+                'total': {'value': 66, 'relation': 'eq'},
+                'hits': [
+                    {'_index': 'orders', '_id': '1', '_score': 1.0, '_source': {'status': 'paid'}},
+                    {'_index': 'orders', '_id': '2', '_score': 0.9, '_source': {'status': 'paid'}},
+                ],
+            }
+        }
+        result = convert_search_results_to_csv(page)
+        assert result.startswith('Total hits: 66 (eq), showing 2\n')
+        assert '_id,_index,_score,status' in result
+        assert '1,orders,1.0,paid' in result
+
+        unbounded = {'hits': {'total': {'value': 10000, 'relation': 'gte'}, 'hits': []}}
+        assert convert_search_results_to_csv(unbounded) == 'Total hits: 10000 (gte), showing 0'
 
     def test_convert_search_results_to_csv_aggregations_only(self):
         """Test convert_search_results_to_csv with aggregations only."""
