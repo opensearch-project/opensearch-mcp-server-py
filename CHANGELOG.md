@@ -28,6 +28,7 @@ Inspired from [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 - The single header-defined datasource sent without an `opensearch-cluster-name` header is now named `default` instead of `opensearch-cluster`, so an LLM guessing `default` resolves; header datasource names also match case-insensitively when unambiguous ([#335](https://github.com/opensearch-project/opensearch-mcp-server-py/pull/335))
 - Point issue links in `CONTRIBUTING.md` at this repository instead of `opensearch-protobufs` ([#357](https://github.com/opensearch-project/opensearch-mcp-server-py/pull/357))
 - Percent-encode path parameters of the generated tools (`CountTool`, `ExplainTool`, `MsearchTool`, `ClusterHealthTool`) and of `GetNodesTool`, so a `#`, `?` or `/` in a value can no longer send the request to a different route; `.` and `..` are refused ([#348](https://github.com/opensearch-project/opensearch-mcp-server-py/issues/348))
+- Apply the pytest `timeout = 120` setting to unit tests by adding `pytest-timeout` to the `dev` dependency group; it was only in `integration`, so the option was ignored with an `Unknown config option: timeout` warning ([#392](https://github.com/opensearch-project/opensearch-mcp-server-py/pull/392))
 
 ### Removed
 
