@@ -74,7 +74,7 @@ async def list_indices(args: ListIndicesArgs) -> tuple[list, bool]:
 
     Returns:
         A tuple of (indices_list, is_fallback). When is_fallback is True the
-        response only contains index names.
+        response only contains index names and their status (open or close).
     """
     from .client import get_opensearch_client
     from opensearchpy.exceptions import AuthorizationException
@@ -86,8 +86,16 @@ async def list_indices(args: ListIndicesArgs) -> tuple[list, bool]:
             return response, False
         except AuthorizationException:
             resolve_pattern = index_param if index_param else '*'
-            resolve_response = await client.indices.resolve_index(name=resolve_pattern)
-            indices = [{'index': idx['name']} for idx in resolve_response.get('indices', [])]
+            resolve_response = await client.indices.resolve_index(
+                name=resolve_pattern, expand_wildcards='all'
+            )
+            indices = [
+                {
+                    'index': idx['name'],
+                    'status': 'close' if 'closed' in (idx.get('attributes') or []) else 'open',
+                }
+                for idx in resolve_response.get('indices', [])
+            ]
             return indices, True
 
 

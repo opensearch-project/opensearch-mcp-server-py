@@ -220,6 +220,33 @@ class TestTools:
         self.mock_client.cat.indices.assert_called_once_with(index=None, format='json')
 
     @pytest.mark.asyncio
+    async def test_list_indices_tool_fallback_includes_closed_indices(self):
+        """The _resolve/index fallback lists closed indices as well as open ones."""
+        from opensearchpy.exceptions import AuthorizationException
+
+        self.mock_client.cat.indices.side_effect = AuthorizationException(403, 'security_exception')
+        self.mock_client.indices.resolve_index = AsyncMock(
+            return_value={
+                'indices': [
+                    {'name': 'shop-orders', 'attributes': ['open']},
+                    {'name': 'shop-archive-2025', 'attributes': ['closed']},
+                ],
+                'aliases': [],
+                'data_streams': [],
+            }
+        )
+
+        result = await self._list_indices_tool(
+            self.ListIndicesArgs(include_detail=False, opensearch_cluster_name='')
+        )
+
+        payload = json.loads(result[0]['text'].split('\n', 1)[1])
+        assert payload == ['shop-orders', 'shop-archive-2025']
+        self.mock_client.indices.resolve_index.assert_called_once_with(
+            name='*', expand_wildcards='all'
+        )
+
+    @pytest.mark.asyncio
     async def test_list_indices_tool_with_index(self):
         """When index is provided with include_detail=True (default), returns detailed info."""
         # Setup: mock detailed index info as returned by OpenSearch indices.get

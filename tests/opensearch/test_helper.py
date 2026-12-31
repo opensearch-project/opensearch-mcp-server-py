@@ -68,7 +68,7 @@ class TestOpenSearchHelper:
             return_value={
                 'indices': [
                     {'name': 'index1', 'attributes': ['open']},
-                    {'name': 'index2', 'attributes': ['open']},
+                    {'name': 'index2', 'attributes': ['closed']},
                 ],
                 'aliases': [],
                 'data_streams': [],
@@ -80,9 +80,12 @@ class TestOpenSearchHelper:
 
         result, is_fallback = await self.list_indices(ListIndicesArgs(opensearch_cluster_name=''))
 
-        assert result == [{'index': 'index1'}, {'index': 'index2'}]
+        assert result == [
+            {'index': 'index1', 'status': 'open'},
+            {'index': 'index2', 'status': 'close'},
+        ]
         assert is_fallback is True
-        mock_client.indices.resolve_index.assert_called_once_with(name='*')
+        mock_client.indices.resolve_index.assert_called_once_with(name='*', expand_wildcards='all')
 
     @pytest.mark.asyncio
     @patch('opensearch.client.get_opensearch_client')
@@ -109,9 +112,11 @@ class TestOpenSearchHelper:
             ListIndicesArgs(index='logs-*', opensearch_cluster_name='')
         )
 
-        assert result == [{'index': 'logs-2024'}]
+        assert result == [{'index': 'logs-2024', 'status': 'open'}]
         assert is_fallback is True
-        mock_client.indices.resolve_index.assert_called_once_with(name='logs-*')
+        mock_client.indices.resolve_index.assert_called_once_with(
+            name='logs-*', expand_wildcards='all'
+        )
 
     @pytest.mark.asyncio
     @patch('opensearch.client.get_opensearch_client')
