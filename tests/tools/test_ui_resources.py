@@ -3,6 +3,8 @@
 
 import json
 import pytest
+import re
+from importlib import resources
 from tools.tool_annotations import read_only_annotations, write_annotations
 from tools.ui_resources import (
     STRUCTURED_CONTENT_MAX_BYTES,
@@ -23,6 +25,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 
+# Shared view components: every view loads common.js, then the components it uses.
+COMPONENTS = {'common.js', 'table.js'}
 # Registered by the rows_view fixture in tests/conftest.py.
 TEST_VIEW_URI = 'ui://opensearch/test-rows'
 
@@ -168,6 +172,22 @@ class TestCaps:
             cap_structured_content(_payload(rows, columns))
         tables = [{'name': 't', 'columns': columns, 'rows': rows}]
         with pytest.raises(ValueError, match='got dict'):
+            cap_structured_content(_payload([['x']], meta={'aggregations': tables}))
+
+    @pytest.mark.parametrize(
+        'columns,rows,message',
+        [
+            (['a', 'b'], [['x', 'y'], ['x']], 'got 1 cells for 2 columns'),
+            (['a'], [['x', 'y']], 'got 2 cells for 1 columns'),
+            (['a', 1], [['x', 'y']], 'columns must be a list of strings'),
+            ('ab', [['x', 'y']], 'columns must be a list of strings'),
+        ],
+    )
+    def test_table_shape_errors_are_clear(self, columns, rows, message):
+        with pytest.raises(ValueError, match=message):
+            cap_structured_content(_payload(rows, columns))
+        tables = [{'name': 't', 'columns': columns, 'rows': rows}]
+        with pytest.raises(ValueError, match=message):
             cap_structured_content(_payload([['x']], meta={'aggregations': tables}))
 
     def test_byte_cap_halves_the_largest_table(self):
@@ -322,8 +342,48 @@ class TestToolVisibility:
 
 
 class TestRegistry:
-    def test_load_ui_html_returns_the_registered_document(self, rows_view):
-        assert load_ui_html(rows_view) == UI_RESOURCES[rows_view]['html']
+    SINKS = (
+        r'innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\s*\(|new\s+Function\s*\('
+        r'|setTimeout\s*\(\s*[\'"]|setInterval\s*\(\s*[\'"]'
+    )
+
+    def test_runtime_assembles_and_is_self_contained(self, rows_view):
+        html = load_ui_html(rows_view)
+        assert html.startswith('<!DOCTYPE html>')
+        assert '{{' not in html
+        assert '<title>OpenSearch test rows</title>' in html
+        assert 'ui/initialize' in html and 'function buildDataSection(' in html
+        assert '<script src' not in html and '<link' not in html
+        assert '@import' not in html and 'url(' not in html
+        assert 'fetch(' not in html and 'XMLHttpRequest' not in html
+        assert 'WebSocket' not in html and 'EventSource' not in html
+        urls = re.findall(r'https?://[^\s\'"]*', html)
+        assert urls == ['http://www.w3.org/2000/svg']  # SVG namespace, not a load
+        assert html.count('</script>') == 1  # no script text can close the inline script early
+
+    @pytest.mark.parametrize(
+        'name',
+        sorted(
+            p.name
+            for p in resources.files('tools.ui').iterdir()
+            if p.name.endswith(('.html', '.js', '.css'))
+        ),
+    )
+    def test_view_files_have_no_html_injection_sinks(self, name):
+        text = resources.files('tools.ui').joinpath(name).read_text(encoding='utf-8')
+        sinks = re.findall(self.SINKS, text)
+        assert sinks == [], f'{name} uses {sinks}; build DOM nodes and set textContent instead'
+
+    def test_every_ui_file_is_a_component_or_used_by_a_view(self):
+        files = {
+            p.name
+            for p in resources.files('tools.ui').iterdir()
+            if p.name.endswith(('.html', '.js', '.css'))
+        }
+        used = {'shell.html', 'common.css', *COMPONENTS}
+        for spec in UI_RESOURCES.values():
+            used.update(spec['scripts'])
+        assert files == used
 
     def test_resource_meta(self, rows_view, monkeypatch):
         clip = {'ui': {'prefersBorder': True, 'permissions': {'clipboardWrite': {}}}}
