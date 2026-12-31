@@ -75,7 +75,7 @@ Multiple agents connect to the same OpenSearch cluster and share a single memory
 
 - An Amazon OpenSearch cluster (Serverless collection or managed domain 2.19+)
 - AWS credentials configured (via profile, environment variables, or IAM role)
-- Python 3.10+
+- Python 3.11+
 
 #### 1. Install the MCP server
 

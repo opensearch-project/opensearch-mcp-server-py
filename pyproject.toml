@@ -3,13 +3,13 @@ name = "opensearch-mcp-server-py"
 version = "0.12.0"
 description = "OpenSearch MCP Server"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "aiohttp>=3.14.3",
     "boto3>=1.39.0",
     "click>=8.3.3",
-    "httpcore2>=2.10.0",
-    "httpx2>=2.12.0",
+    "httpcore2>=2.18.2",
+    "httpx2>=2.18.2",
     "idna>=3.15",
     "mcp[cli]>=2.0.0,<2.5",
     "multidict>=6.9.1",
@@ -17,7 +17,7 @@ dependencies = [
     "opentelemetry-api>=1.45.2",
     "opensearch-py==3.1.0",
     "pydantic>=2.14.2",
-    "pyyaml>=6.0.2",
+    "pyyaml>=6.0.5",
     "requests>=2.33.0",
     "requests-aws4auth>=1.3.1",
     "scikit-learn>=1.3.0",

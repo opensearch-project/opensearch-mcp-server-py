@@ -19,6 +19,7 @@ Inspired from [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 - Replace deprecated Pydantic class-based `Config` with `model_config = ConfigDict(...)` in tool argument models, removing the `PydanticDeprecatedSince20` warnings ([#370](https://github.com/opensearch-project/opensearch-mcp-server-py/pull/370))
 
 ### Fixed
+- Fix CVEs by requiring `pyyaml>=6.0.5`, `httpx2>=2.18.2` and `httpcore2>=2.18.2`, and sync the `uv.lock`. **Breaking:** Python 3.11 or later is now required, since the patched `httpx2` releases do not support Python 3.10 ([#390](https://github.com/opensearch-project/opensearch-mcp-server-py/pull/390))
 - Match the streaming transports' Host/Origin allow-list case-insensitively: `--allowed-host Proxy.Example` now matches `Host: proxy.example`, and an uppercase incoming `Host`/`Origin` value matches the lowercased allow-list (RFC 9110 treats scheme and host as case-insensitive; the MCP SDK compares the headers literally) ([#388](https://github.com/opensearch-project/opensearch-mcp-server-py/pull/388))
 - Escape surrogate code points in tool response text, including JSON, CSV, generated tool output, and tool errors, while preserving normal non-ASCII text ([#366](https://github.com/opensearch-project/opensearch-mcp-server-py/issues/366)).
 - Fix CVEs by requiring `httpx2>=2.12.0`, `httpcore2>=2.10.0`, `multidict>=6.9.1`, `opentelemetry-api>=1.45.2` and `pydantic>=2.14.2`, and sync the `uv.lock` ([#356](https://github.com/opensearch-project/opensearch-mcp-server-py/pull/356))
