@@ -28,7 +28,7 @@ Inspired from [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 - The single header-defined datasource sent without an `opensearch-cluster-name` header is now named `default` instead of `opensearch-cluster`, so an LLM guessing `default` resolves; header datasource names also match case-insensitively when unambiguous ([#335](https://github.com/opensearch-project/opensearch-mcp-server-py/pull/335))
 - Point issue links in `CONTRIBUTING.md` at this repository instead of `opensearch-protobufs` ([#357](https://github.com/opensearch-project/opensearch-mcp-server-py/pull/357))
 - Percent-encode path parameters of the generated tools (`CountTool`, `ExplainTool`, `MsearchTool`, `ClusterHealthTool`) and of `GetNodesTool`, so a `#`, `?` or `/` in a value can no longer send the request to a different route; `.` and `..` are refused ([#348](https://github.com/opensearch-project/opensearch-mcp-server-py/issues/348))
-- Close the aiohttp session opened in `test_perform_request_fallback_to_parent`, removing an `Unclosed client session` `ResourceWarning` from the unit test run ([#PR](...))
+- Close the aiohttp session opened in `test_perform_request_fallback_to_parent`, removing an `Unclosed client session` `ResourceWarning` from the unit test run ([#397](https://github.com/opensearch-project/opensearch-mcp-server-py/pull/397))
 
 ### Removed
 
