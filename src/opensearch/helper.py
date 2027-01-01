@@ -671,6 +671,14 @@ def convert_search_results_to_csv(search_results: dict) -> str:
         aggregations_json = json.dumps(search_results['aggregations'], separators=(',', ':'))
         return f'SEARCH HITS:\n{hits_csv}\n\nAGGREGATIONS:\n{aggregations_json}'
 
+    total = search_results.get('hits', {}).get('total', 0)
+
+    if isinstance(total, dict):
+        total = total.get('value', 0)
+
+    if total:
+        return f'Total matching documents: {total}'
+
     return 'No search results to convert'
 
 
