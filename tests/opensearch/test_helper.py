@@ -29,7 +29,6 @@ class TestOpenSearchHelper:
         self.search_index = search_index
         self.get_shards = get_shards
 
-    @pytest.mark
     @patch('opensearch.client.get_opensearch_client')
     async def test_list_indices(self, mock_get_client):
         """Test list_indices function."""
