@@ -29,7 +29,7 @@ class TestOpenSearchHelper:
         self.search_index = search_index
         self.get_shards = get_shards
 
-    @pytest.mark.asyncio
+    @pytest.mark
     @patch('opensearch.client.get_opensearch_client')
     async def test_list_indices(self, mock_get_client):
         """Test list_indices function."""
@@ -499,18 +499,39 @@ class TestOpenSearchHelper:
                 'avg_price': {'value': 299.99},
             },
         }
-
         result = convert_search_results_to_csv(search_results)
         assert 'categories' in result
         assert 'avg_price' in result
         assert 'electronics' in result
         assert '299.99' in result
 
+
+    def test_convert_search_results_with_total_hits_but_no_documents(self):
+        import importlib.util
+        import os
+
+        spec = importlib.util.spec_from_file_location(
+            'helper', os.path.join(os.path.dirname(__file__), '../../src/opensearch/helper.py')
+        )
+        helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(helper)
+
+        search_results = {
+            'hits': {
+                'total': {
+                    'value': 66,
+                    'relation': 'eq'
+                },
+                'hits': []
+            }
+        }
+        result = helper.convert_search_results_to_csv(search_results)
+        assert '66' in result
+
     def test_convert_search_results_to_csv_hits_and_aggregations(self):
         """Test convert_search_results_to_csv with both hits and aggregations."""
         import importlib.util
         import os
-
         spec = importlib.util.spec_from_file_location(
             'helper', os.path.join(os.path.dirname(__file__), '../../src/opensearch/helper.py')
         )
