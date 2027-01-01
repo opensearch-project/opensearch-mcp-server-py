@@ -505,7 +505,6 @@ class TestOpenSearchHelper:
         assert 'electronics' in result
         assert '299.99' in result
 
-
     def test_convert_search_results_with_total_hits_but_no_documents(self):
         import importlib.util
         import os
@@ -516,15 +515,7 @@ class TestOpenSearchHelper:
         helper = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(helper)
 
-        search_results = {
-            'hits': {
-                'total': {
-                    'value': 66,
-                    'relation': 'eq'
-                },
-                'hits': []
-            }
-        }
+        search_results = {'hits': {'total': {'value': 66, 'relation': 'eq'}, 'hits': []}}
         result = helper.convert_search_results_to_csv(search_results)
         assert '66' in result
 
@@ -532,6 +523,7 @@ class TestOpenSearchHelper:
         """Test convert_search_results_to_csv with both hits and aggregations."""
         import importlib.util
         import os
+
         spec = importlib.util.spec_from_file_location(
             'helper', os.path.join(os.path.dirname(__file__), '../../src/opensearch/helper.py')
         )
