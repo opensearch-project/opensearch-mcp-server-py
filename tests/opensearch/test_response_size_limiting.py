@@ -45,21 +45,23 @@ class TestBufferedAsyncHttpConnection:
         connection = BufferedAsyncHttpConnection(
             host='localhost', port=9200, use_ssl=False, max_response_size=1024
         )
+        try:
+            # Mock parent class perform_request to return a successful response
+            with patch.object(connection.__class__.__bases__[0], 'perform_request') as mock_parent:
+                mock_parent.return_value = (
+                    200,
+                    {'content-type': 'application/json'},
+                    '{"status": "ok"}',
+                )
 
-        # Mock parent class perform_request to return a successful response
-        with patch.object(connection.__class__.__bases__[0], 'perform_request') as mock_parent:
-            mock_parent.return_value = (
-                200,
-                {'content-type': 'application/json'},
-                '{"status": "ok"}',
-            )
+                # The streaming implementation will fail and fall back to parent
+                status, headers, data = await connection.perform_request(method='GET', url='/test')
 
-            # The streaming implementation will fail and fall back to parent
-            status, headers, data = await connection.perform_request(method='GET', url='/test')
-
-            assert status == 200
-            assert data == '{"status": "ok"}'  # Should be string, not bytes
-            mock_parent.assert_called_once()
+                assert status == 200
+                assert data == '{"status": "ok"}'  # Should be string, not bytes
+                mock_parent.assert_called_once()
+        finally:
+            await connection.close()
 
     def test_response_decoding_logic(self):
         """Test the response decoding logic."""
